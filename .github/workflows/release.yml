@@ -2,10 +2,13 @@ name: Release
 
 # Push a tag like v0.1.0 to build quire for every platform and publish a
 # GitHub Release with the binaries, their SHA-256 checksums and the install
-# scripts.
+# scripts. A pull request that changes this file runs the builds only, so the
+# workflow can be tested without publishing anything.
 on:
   push:
     tags: ["v*"]
+  pull_request:
+    paths: [".github/workflows/release.yml"]
 
 permissions:
   contents: write
@@ -15,27 +18,33 @@ env:
 
 jobs:
   build:
-    name: Build ${{ matrix.target }}
+    name: Build ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
-          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
-          - { os: macos-latest, target: aarch64-apple-darwin }
-          - { os: macos-latest, target: x86_64-apple-darwin }
-          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { name: linux-x86_64, os: ubuntu-latest, targets: x86_64-unknown-linux-musl }
+          - { name: linux-aarch64, os: ubuntu-24.04-arm, targets: aarch64-unknown-linux-musl }
+          # Both macOS builds share one runner: macOS runners are often scarce,
+          # and a job still waiting after 15 minutes is cancelled.
+          - { name: macos, os: macos-latest, targets: aarch64-apple-darwin x86_64-apple-darwin }
+          - { name: windows-x86_64, os: windows-latest, targets: x86_64-pc-windows-msvc }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust targets
+        id: rust
+        shell: bash
+        run: echo "targets=$(echo '${{ matrix.targets }}' | tr ' ' ',')" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
-          targets: ${{ matrix.target }}
+          targets: ${{ steps.rust.outputs.targets }}
       - name: Install musl tools
-        if: contains(matrix.target, 'musl')
+        if: contains(matrix.targets, 'musl')
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - name: Check the tag matches Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -44,36 +53,46 @@ jobs:
             exit 1
           fi
       - name: Build
-        run: cargo build --release --locked --target ${{ matrix.target }}
+        shell: bash
+        run: |
+          for target in ${{ matrix.targets }}; do
+            cargo build --release --locked --target "$target"
+          done
       - name: Package
         shell: bash
         run: |
-          name="quire-${{ matrix.target }}"
-          mkdir "$name"
-          cp README.md LICENSE-MIT LICENSE-APACHE "$name/"
-          if [[ "${{ matrix.target }}" == *windows* ]]; then
-            cp "target/${{ matrix.target }}/release/quire.exe" "$name/"
-            7z a "$name.zip" "$name" > /dev/null
-            archive="$name.zip"
-          else
-            cp "target/${{ matrix.target }}/release/quire" "$name/"
-            tar czf "$name.tar.gz" "$name"
-            archive="$name.tar.gz"
-          fi
-          if command -v sha256sum > /dev/null; then
-            sha256sum "$archive" > "$archive.sha256"
-          else
-            shasum -a 256 "$archive" > "$archive.sha256"
-          fi
+          mkdir dist
+          for target in ${{ matrix.targets }}; do
+            name="quire-$target"
+            mkdir "$name"
+            cp README.md LICENSE-MIT LICENSE-APACHE "$name/"
+            if [[ "$target" == *windows* ]]; then
+              cp "target/$target/release/quire.exe" "$name/"
+              7z a "dist/$name.zip" "$name" > /dev/null
+              archive="$name.zip"
+            else
+              cp "target/$target/release/quire" "$name/"
+              tar czf "dist/$name.tar.gz" "$name"
+              archive="$name.tar.gz"
+            fi
+            # The checksum file names the archive without a folder.
+            if command -v sha256sum > /dev/null; then
+              (cd dist && sha256sum "$archive" > "$archive.sha256")
+            else
+              (cd dist && shasum -a 256 "$archive" > "$archive.sha256")
+            fi
+          done
+          ls -l dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: quire-${{ matrix.target }}
-          path: |
-            quire-${{ matrix.target }}.*
+          name: quire-${{ matrix.name }}
+          path: dist/
+          if-no-files-found: error
 
   release:
     name: Publish release
     needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
