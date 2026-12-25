@@ -2,6 +2,7 @@
 //! and formatting, then re-resolve so the lockfile stays in sync.
 
 use std::fs;
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use toml_edit::{DocumentMut, InlineTable, Item, Table, value};
@@ -58,12 +59,15 @@ pub fn remove(project: &Project, name: &str, policy: Policy) -> Result<()> {
 
 fn dependency_item(project: &Project, args: &AddArgs) -> Result<(Item, String)> {
     if let Some(path) = &args.path {
-        // Store paths relative to the project root, as quire.toml interprets them.
+        // Store paths relative to the project root, as quire.toml interprets
+        // them, so the manifest still works when the project moves.
         let cwd = std::env::current_dir()?;
         let stored = if cwd == project.root {
             path.clone()
         } else {
-            std::path::absolute(cwd.join(path))?.to_string_lossy().replace('\\', "/")
+            let target = std::path::absolute(cwd.join(path))?;
+            let root = std::path::absolute(&project.root)?;
+            relative_path(&root, &target).unwrap_or(target).to_string_lossy().replace('\\', "/")
         };
         let mut t = InlineTable::new();
         t.insert("path", stored.as_str().into());
@@ -83,6 +87,20 @@ fn dependency_item(project: &Project, args: &AddArgs) -> Result<(Item, String)> 
     }
     let version = args.version.clone().unwrap_or_else(|| "*".to_string());
     Ok((value(version.as_str()), format!("TeX distribution, version {version}")))
+}
+
+/// `target` relative to the folder `base` (both absolute and without `..`),
+/// or `None` when there is no relative path, e.g. on another drive.
+fn relative_path(base: &Path, target: &Path) -> Option<PathBuf> {
+    let base: Vec<Component> = base.components().collect();
+    let target: Vec<Component> = target.components().collect();
+    if base.first() != target.first() {
+        return None;
+    }
+    let common = base.iter().zip(&target).take_while(|(a, b)| a == b).count();
+    let mut out: PathBuf = std::iter::repeat_n(Component::ParentDir, base.len() - common).collect();
+    out.extend(&target[common..]);
+    Some(if out.as_os_str().is_empty() { PathBuf::from(".") } else { out })
 }
 
 /// Apply `change` to the `[dependencies]` table, write the manifest, and
@@ -105,4 +123,22 @@ fn edit_manifest(project: &Project, policy: Policy, change: impl FnOnce(&mut Tab
         return Err(e.context("quire.toml was left unchanged"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_are_stored_relative_to_the_project() {
+        let rel = |base: &str, target: &str| {
+            relative_path(Path::new(base), Path::new(target)).map(|p| p.to_string_lossy().replace('\\', "/"))
+        };
+        assert_eq!(rel("/home/a/paper", "/home/a/macros").as_deref(), Some("../macros"));
+        assert_eq!(rel("/home/a/paper", "/home/a/paper/vendor/x").as_deref(), Some("vendor/x"));
+        assert_eq!(rel("/home/a/paper", "/home/a/paper").as_deref(), Some("."));
+        if cfg!(windows) {
+            assert_eq!(rel("C:/a", "D:/b"), None);
+        }
+    }
 }

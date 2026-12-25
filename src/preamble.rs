@@ -100,7 +100,8 @@ pub fn prepare(inputs: &Inputs) -> Option<Format> {
         .arg(format!("-output-directory={}", tex_path(&dir)))
         .arg("&pdflatex")
         .arg("mylatexformat.ltx")
-        .arg(tex_path(&dump_file));
+        .arg(tex_path(&dump_file))
+        .envs(crate::diagnostics::LOG_ENV);
     for (var, value) in inputs.env {
         cmd.env(var, value);
     }

@@ -97,6 +97,7 @@ pub fn build(project: &Project, resolution: &Resolution, req: &BuildRequest) -> 
             Some(f) => cmd.arg(format!("-pdflatex=pdflatex -fmt={} %O %S", f.fmt_arg)).arg(&main_file),
             None => cmd.arg(tex_path(&driver)),
         };
+        cmd.envs(diagnostics::LOG_ENV);
         for (var, value) in &search_env {
             cmd.env(var, value);
         }
@@ -163,7 +164,8 @@ pub fn build(project: &Project, resolution: &Resolution, req: &BuildRequest) -> 
     let _ = fs::remove_file(&failed_marker);
 
     if let Some(log) = &log {
-        let warnings = diagnostics::parse_warnings(log);
+        let mut warnings = diagnostics::parse_warnings(log);
+        warnings.iter_mut().for_each(|w| w.resolve_file(tex_dir));
         if reporter.is_json() {
             for warning in &warnings {
                 reporter.diagnostic(&doc.name, &profile.name, warning);

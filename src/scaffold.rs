@@ -85,6 +85,7 @@ pub fn init_project(dir: &Path, args: &NewArgs) -> Result<()> {
     let files = template_files(&name, args.template, engine, existing.as_ref().map(|(m, top)| (m.as_path(), *top)));
     let files: Vec<(PathBuf, String)> = files.into_iter().filter(|(p, _)| !dir.join(p).exists()).collect();
     write_files(dir, &files)?;
+    ignore_target(dir)?;
     init_vcs(dir, args.vcs);
     shell::status("Created", format!("{} `{name}`", describe(args.template)));
     Ok(())
@@ -102,14 +103,29 @@ fn project_name(path: &Path, args: &NewArgs) -> Result<String> {
         Some(name) => name.clone(),
         None => {
             let absolute = std::path::absolute(path)?;
-            absolute
+            let folder = absolute
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
-                .context("cannot infer a project name; pass --name")?
+                .context("cannot infer a project name; pass --name")?;
+            // `my paper v2.1` becomes `my-paper-v2-1`.
+            name_from_folder(&folder)
         }
     };
     validate_name(&name).context("invalid project name\nhelp: pass a different one with --name")?;
     Ok(name)
+}
+
+/// A valid project name made from a folder name: other characters become `-`.
+fn name_from_folder(folder: &str) -> String {
+    let mut name = String::new();
+    for c in folder.chars() {
+        if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+            name.push(c);
+        } else if !name.ends_with('-') {
+            name.push('-');
+        }
+    }
+    name.trim_matches('-').to_string()
 }
 
 /// A document `quire init` found in an existing directory.
@@ -241,6 +257,20 @@ fn arxiv_readme(dir: &Path) -> (Option<PathBuf>, Option<Engine>) {
         });
     }
     (main.filter(|m| dir.join(m).is_file()), engine)
+}
+
+/// Add `/target/` to an existing `.gitignore` that does not ignore it yet.
+fn ignore_target(dir: &Path) -> Result<()> {
+    let path = dir.join(".gitignore");
+    let Ok(text) = fs::read_to_string(&path) else { return Ok(()) };
+    let ignored = text.lines().map(str::trim).any(|l| matches!(l, "target" | "target/" | "/target" | "/target/"));
+    if !ignored {
+        let sep = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
+        fs::write(&path, format!("{text}{sep}/target/\n"))
+            .with_context(|| format!("failed to update `{}`", path.display()))?;
+        shell::note("added `/target/` to .gitignore");
+    }
+    Ok(())
 }
 
 fn write_files(root: &Path, files: &[(PathBuf, String)]) -> Result<()> {
@@ -501,6 +531,13 @@ mod tests {
         assert_eq!(engine_for("\\usepackage{luacode}"), Some(Engine::Lualatex));
         assert_eq!(engine_for(&crate::pack::strip_tex_comments("%\\usepackage{fontspec}\n")), None);
         assert_eq!(inputs("\\input{figs/Plot.tex} \\include{ch1}"), ["plot", "ch1"]);
+    }
+
+    #[test]
+    fn names_folders_that_are_not_valid_names() {
+        assert_eq!(name_from_folder("my paper v2.1"), "my-paper-v2-1");
+        assert_eq!(name_from_folder("thesis_2026"), "thesis_2026");
+        assert_eq!(name_from_folder("(draft)"), "draft");
     }
 
     #[test]

@@ -38,7 +38,7 @@ always uses the dependency revisions you committed.
 | `command` | `build` | `build` (PDF) or `pack` (arXiv bundle). |
 | `args` | | Extra arguments, e.g. `--release` or `--profile print`. |
 | `working-directory` | `.` | The folder with `quire.toml`. |
-| `version` | `latest` | quire release to install, e.g. `v0.1.0`. |
+| `version` | the action's tag | quire release to install: a tag like `v0.1.2`, `latest`, or `source`. By default, `uses: irfan-khan-96/quire@v0.1.2` installs quire v0.1.2; an action pinned to a branch or commit installs the latest release. |
 | `tex` | `standard` | `standard`: common LaTeX packages and Biber. `full`: all of TeX Live, which is slow. `none`: TeX is already installed. Linux runners only. |
 | `locked` | `true` | Pass `--locked`. |
 | `upload` | `true` | Upload the result as an artifact. |

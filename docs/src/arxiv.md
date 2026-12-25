@@ -66,6 +66,14 @@ strip-comments = true     # default
 include = ["src/data"]    # extra files the build record doesn't show, e.g. data read by a package
 ```
 
+`strip-comments` removes `%` comments the way arXiv's own cleaner does. It
+leaves `%` alone in `\verb`, `\lstinline`, `\mintinline`, `\url` and `\href`,
+in verbatim-like environments (`verbatim`, `Verbatim`, `lstlisting`,
+`minted`, `filecontents`, ...), and in listing environments the document
+defines itself with `\lstnewenvironment`, `\DefineVerbatimEnvironment`,
+`\newminted` or `\newtcblisting`. If your document takes code verbatim some
+other way, set `strip-comments = false`.
+
 `include` paths are relative to the project root and must be inside the folder
 TeX runs in (the main file's folder, or `root` in `[document]`), because arXiv
 resolves paths from the top of the bundle.
@@ -73,4 +81,5 @@ resolves paths from the top of the bundle.
 That folder becomes the top of the bundle. When `root` puts the main file in a
 subfolder of it, the bundle keeps that layout and gets a `00README.json` naming
 the main file as the top-level file, so arXiv compiles it from the top folder
-just as quire did. See [`root`](reference/manifest.md#document).
+just as quire did. A document built with xelatex or lualatex also gets a
+`00README.json`, which tells arXiv which engine to use. See [`root`](reference/manifest.md#document).

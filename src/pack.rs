@@ -32,7 +32,25 @@ use crate::shell;
 const SIZE_LIMIT: u64 = 50 * 1024 * 1024;
 const IMAGE_EXTENSIONS: [&str; 5] = ["pdf", "png", "jpg", "jpeg", "eps"];
 /// Environments whose contents are literal, so `%` is not a comment there.
-const VERBATIM_ENVS: [&str; 6] = ["verbatim", "verbatim*", "Verbatim", "lstlisting", "minted", "alltt"];
+/// Environments a document defines itself (`\lstnewenvironment`, ...) are
+/// found by [`custom_verbatim_envs`].
+const VERBATIM_ENVS: &[&str] = &[
+    "verbatim",
+    "verbatim*",
+    "Verbatim",
+    "Verbatim*",
+    "BVerbatim",
+    "LVerbatim",
+    "spverbatim",
+    "lstlisting",
+    "minted",
+    "alltt",
+    "tcblisting",
+    "filecontents",
+    "filecontents*",
+];
+/// Commands that take their argument verbatim, like `\verb`.
+const VERBATIM_COMMANDS: &[&str] = &["verb", "Verb", "lstinline", "mintinline", "spverb"];
 
 pub struct PackRequest {
     pub target: String,
@@ -184,6 +202,16 @@ pub fn pack(project: &Project, resolution: &Resolution, req: &PackRequest) -> Re
     main_text.push_str(&body);
 
     let strip = cfg.strip_comments.unwrap_or(true);
+    // Listing environments the document defines itself keep their `%` too.
+    let mut own_sources = vec![main_source.clone()];
+    for (dest, src) in &files {
+        if src.starts_with(&tex_dir) && [".tex", ".sty", ".cls"].iter().any(|e| dest.ends_with(e)) {
+            own_sources.push(String::from_utf8_lossy(&fs::read(src).unwrap_or_default()).into_owned());
+        }
+    }
+    let verbatim_envs = custom_verbatim_envs(&own_sources);
+    let maybe_strip =
+        |text: &str, strip: bool| if strip { strip_comments_keeping(text, &verbatim_envs) } else { text.to_string() };
     let mut entries: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     entries.insert(main_name.clone(), maybe_strip(&main_text, strip).into_bytes());
     for (dest, src) in &files {
@@ -198,8 +226,9 @@ pub fn pack(project: &Project, resolution: &Resolution, req: &PackRequest) -> Re
         entries.insert(dest.clone(), bytes);
     }
 
-    // arXiv looks for the main file at the top unless 00README.json names it.
-    if main_name.contains('/') {
+    // arXiv looks for the main file at the top, and compiles with pdflatex,
+    // unless 00README.json says otherwise.
+    if main_name.contains('/') || doc.engine != Engine::Pdflatex {
         entries.insert("00README.json".into(), arxiv_readme(&main_name, doc.engine).into_bytes());
     }
 
@@ -259,13 +288,22 @@ fn arxiv_readme(main: &str, engine: Engine) -> String {
 
 /// Inputs listed in a recorder (`.fls`) file, made absolute, in first-seen order.
 pub fn parse_fls(fls: &str) -> Vec<PathBuf> {
+    fls_entries(fls, "INPUT ")
+}
+
+/// Files a recorder (`.fls`) file says TeX wrote, made absolute.
+pub fn parse_fls_outputs(fls: &str) -> Vec<PathBuf> {
+    fls_entries(fls, "OUTPUT ")
+}
+
+fn fls_entries(fls: &str, kind: &str) -> Vec<PathBuf> {
     let mut pwd = PathBuf::new();
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for line in fls.lines() {
         if let Some(dir) = line.strip_prefix("PWD ") {
             pwd = PathBuf::from(dir.trim());
-        } else if let Some(file) = line.strip_prefix("INPUT ") {
+        } else if let Some(file) = line.strip_prefix(kind) {
             let file = PathBuf::from(file.trim());
             let absolute = if file.is_absolute() { file } else { pwd.join(file) };
             if seen.insert(absolute.clone()) {
@@ -436,8 +474,44 @@ fn resolve_input(tex_dir: &Path, name: &str) -> Option<(PathBuf, String)> {
     Some((path, dest))
 }
 
-fn maybe_strip(text: &str, strip: bool) -> String {
-    if strip { strip_tex_comments(text) } else { text.to_string() }
+/// Names of verbatim-like environments a document defines: with listings
+/// (`\lstnewenvironment`), fancyvrb (`\DefineVerbatimEnvironment`), minted
+/// (`\newminted`, `\newminted[name]`) and tcolorbox (`\newtcblisting`).
+fn custom_verbatim_envs(sources: &[String]) -> Vec<String> {
+    let mut names = Vec::new();
+    for source in sources {
+        let text = compile::strip_comments(source);
+        for command in ["\\lstnewenvironment", "\\DefineVerbatimEnvironment", "\\newtcblisting", "\\NewTCBListing"] {
+            for (at, _) in text.match_indices(command) {
+                if let Some(name) = braced(text[at + command.len()..].trim_start().trim_start_matches('*')) {
+                    names.push(name.to_string());
+                }
+            }
+        }
+        for (at, _) in text.match_indices("\\newminted") {
+            let rest = &text[at + "\\newminted".len()..];
+            // Only `\newminted` itself, not `\newmintedfile` or `\newmintinline`.
+            if rest.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                continue;
+            }
+            let rest = rest.trim_start();
+            let name = match rest.strip_prefix('[') {
+                Some(opt) => opt.find(']').map(|end| opt[..end].trim().to_string()),
+                None => braced(rest).map(|lang| format!("{lang}code")),
+            };
+            if let Some(name) = name.filter(|n| !n.is_empty()) {
+                names.push(format!("{name}*"));
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
+/// The contents of a `{...}` group at the start of `text` (no nesting).
+fn braced(text: &str) -> Option<&str> {
+    let rest = text.strip_prefix('{')?;
+    Some(rest[..rest.find('}')?].trim())
 }
 
 /// Remove comments the way arXiv's own cleaner does. A trailing `% ...` becomes
@@ -445,6 +519,11 @@ fn maybe_strip(text: &str, strip: bool) -> String {
 /// go away; `comment` environments are dropped. `\verb`, `\url`, `\href` and
 /// verbatim-like environments keep their `%`.
 pub fn strip_tex_comments(source: &str) -> String {
+    strip_comments_keeping(source, &[])
+}
+
+/// [`strip_tex_comments`], also keeping `%` inside the environments `extra_envs`.
+fn strip_comments_keeping(source: &str, extra_envs: &[String]) -> String {
     let mut out = String::with_capacity(source.len());
     let mut verbatim_end: Option<String> = None;
     let mut in_comment_env = false;
@@ -476,7 +555,7 @@ pub fn strip_tex_comments(source: &str) -> String {
             continue;
         }
         let stripped = strip_line(body);
-        for env in VERBATIM_ENVS {
+        for env in VERBATIM_ENVS.iter().copied().chain(extra_envs.iter().map(String::as_str)) {
             if stripped.contains(&format!("\\begin{{{env}}}")) && !stripped.contains(&format!("\\end{{{env}}}")) {
                 verbatim_end = Some(format!("\\end{{{env}}}"));
                 // The rest of this line is literal too.
@@ -502,19 +581,12 @@ fn strip_line(line: &str) -> String {
         let c = chars[i];
         if c == '\\' {
             let word: String = chars[i + 1..].iter().take_while(|c| c.is_ascii_alphabetic()).collect();
-            if word == "verb" {
-                // \verb<d>...<d> or \verb*<d>...<d>: copy verbatim.
-                let mut j = i + 5;
-                if chars.get(j) == Some(&'*') {
-                    j += 1;
-                }
-                if let Some(&delim) = chars.get(j) {
-                    let end =
-                        chars[j + 1..].iter().position(|&c| c == delim).map(|p| j + 1 + p + 1).unwrap_or(chars.len());
-                    out.extend(&chars[i..end]);
-                    i = end;
-                    continue;
-                }
+            if VERBATIM_COMMANDS.contains(&word.as_str())
+                && let Some(end) = verbatim_argument_end(&chars, i + 1 + word.len(), &word)
+            {
+                out.extend(&chars[i..end]);
+                i = end;
+                continue;
             }
             if (word == "url" || word == "href") && chars.get(i + 1 + word.len()) == Some(&'{') {
                 // Copy the braced argument, where % is literal.
@@ -551,6 +623,33 @@ fn strip_line(line: &str) -> String {
         i += 1;
     }
     out
+}
+
+/// Where the verbatim argument of `\\verb`-like command `word` ends, given the
+/// index just after the command name: past an optional `*`, `[options]` and,
+/// for `\\mintinline`, the `{language}`, the argument is either `{...}` or
+/// delimited by a repeated character. `None` if it does not end on this line.
+fn verbatim_argument_end(chars: &[char], mut j: usize, word: &str) -> Option<usize> {
+    if chars.get(j) == Some(&'*') {
+        j += 1;
+    }
+    if word != "verb" && chars.get(j) == Some(&'[') {
+        j += chars[j..].iter().position(|&c| c == ']')? + 1;
+    }
+    if word == "mintinline" {
+        if chars.get(j) != Some(&'{') {
+            return None;
+        }
+        j += chars[j..].iter().position(|&c| c == '}')? + 1;
+    }
+    let delim = *chars.get(j)?;
+    if delim.is_whitespace() {
+        return None;
+    }
+    // For `\verb`, `{` is a delimiter like any other; the others also take `{...}`.
+    let close = if delim == '{' && word != "verb" { '}' } else { delim };
+    let len = chars[j + 1..].iter().position(|&c| c == close)?;
+    Some(j + 1 + len + 1)
 }
 
 /// arXiv accepts only these characters in file names.
@@ -604,6 +703,7 @@ fn verify(
         .arg(engine.latexmk_flag())
         .args(["-interaction=nonstopmode", "-halt-on-error", "-file-line-error", "-bibtex-"])
         .arg(main_name)
+        .envs(diagnostics::LOG_ENV)
         .env_remove("TEXINPUTS")
         .env_remove("BIBINPUTS")
         .env_remove("BSTINPUTS");
@@ -684,6 +784,35 @@ secret
 \\%
 "
         );
+    }
+
+    #[test]
+    fn keeps_percent_in_listings_and_inline_code() {
+        let src = r#"\lstnewenvironment{py}{}{}
+\newminted{python}{}
+\begin{py}
+print('%d' % x)  # not a comment
+\end{py}
+\begin{pythoncode}
+'%s' % y
+\end{pythoncode}
+Use \lstinline|a % b| or \lstinline{c % d} or \mintinline{c}{printf(\"%d\")}. % gone
+\verb+%+ % gone
+"#;
+        let envs = custom_verbatim_envs(&[src.to_string()]);
+        assert!(envs.contains(&"py".to_string()) && envs.contains(&"pythoncode".to_string()), "{envs:?}");
+        let out = strip_comments_keeping(src, &envs);
+        assert!(out.contains("print('%d' % x)  # not a comment"), "{out}");
+        assert!(out.contains("'%s' % y"), "{out}");
+        assert!(
+            out.contains(
+                r#"\lstinline|a % b| or \lstinline{c % d} or \mintinline{c}{printf(\"%d\")}. %
+"#
+            ),
+            "{out}"
+        );
+        assert!(out.contains("\\verb+%+ %\n"), "{out}");
+        assert!(!out.contains("gone"), "{out}");
     }
 
     #[test]

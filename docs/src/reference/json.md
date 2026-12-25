@@ -32,7 +32,7 @@ An error or warning from the TeX log:
 |---|---|
 | `level` | `"error"` or `"warning"`. |
 | `message` | The message text. |
-| `file` | Absolute path with forward slashes, or `null` if TeX didn't name a file. |
+| `file` | Absolute path with forward slashes, or `null` if TeX didn't name a file. For warnings, the file TeX was reading when it printed the warning. |
 | `line` | Line number, or `null`. For warnings, taken from "on input line N". |
 | `context` | The `l.NN …` lines TeX printed to show where it stopped. |
 | `rendered` | Human-readable form, as quire prints it. |
