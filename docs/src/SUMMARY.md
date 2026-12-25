@@ -25,3 +25,7 @@
 - [quire.lock and the cache](reference/lockfile.md)
 - [JSON messages](reference/json.md)
 - [Environment variables](reference/environment.md)
+
+---
+
+[Roadmap](roadmap.md)
