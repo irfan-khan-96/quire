@@ -65,8 +65,9 @@ fn dependency_item(project: &Project, args: &AddArgs) -> Result<(Item, String)> 
         let stored = if cwd == project.root {
             path.clone()
         } else {
-            let target = std::path::absolute(cwd.join(path))?;
-            let root = std::path::absolute(&project.root)?;
+            // On Unix `absolute` keeps `..`, which `relative_path` cannot handle.
+            let target = resolve_dots(&std::path::absolute(cwd.join(path))?);
+            let root = resolve_dots(&std::path::absolute(&project.root)?);
             relative_path(&root, &target).unwrap_or(target).to_string_lossy().replace('\\', "/")
         };
         let mut t = InlineTable::new();
@@ -87,6 +88,24 @@ fn dependency_item(project: &Project, args: &AddArgs) -> Result<(Item, String)> 
     }
     let version = args.version.clone().unwrap_or_else(|| "*".to_string());
     Ok((value(version.as_str()), format!("TeX distribution, version {version}")))
+}
+
+/// `path` with `.` and `..` removed by editing the path itself (the folders
+/// need not exist), the way the user meant it when typing it.
+fn resolve_dots(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push(component);
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 /// `target` relative to the folder `base` (both absolute and without `..`),
@@ -137,6 +156,8 @@ mod tests {
         assert_eq!(rel("/home/a/paper", "/home/a/macros").as_deref(), Some("../macros"));
         assert_eq!(rel("/home/a/paper", "/home/a/paper/vendor/x").as_deref(), Some("vendor/x"));
         assert_eq!(rel("/home/a/paper", "/home/a/paper").as_deref(), Some("."));
+        let dotted = resolve_dots(Path::new("/home/a/paper/src/../../macros/./tex"));
+        assert_eq!(dotted.to_string_lossy().replace('\\', "/"), "/home/a/macros/tex");
         if cfg!(windows) {
             assert_eq!(rel("C:/a", "D:/b"), None);
         }
