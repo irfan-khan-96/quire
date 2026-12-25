@@ -69,7 +69,7 @@ fn new_creates_a_valid_project() {
     ok(&quire(tmp.path(), tmp.path(), &["new", "paper", "--vcs", "none"]));
     let manifest = fs::read_to_string(tmp.path().join("paper/quire.toml")).unwrap();
     assert!(manifest.contains("name = \"paper\""));
-    assert!(tmp.path().join("paper/src/main.tex").is_file());
+    assert!(tmp.path().join("paper/src/paper.tex").is_file());
 
     let again = quire(tmp.path(), tmp.path(), &["new", "paper"]);
     assert!(!again.status.success());
@@ -88,7 +88,7 @@ fn clean_only_removes_build_output() {
         let out = quire(&dir, tmp.path(), &["clean", "--profile", profile]);
         assert!(!out.status.success(), "`clean --profile {profile}` was accepted");
     }
-    assert!(dir.join("keep").is_dir() && dir.join("src/main.tex").is_file());
+    assert!(dir.join("keep").is_dir() && dir.join("src/paper.tex").is_file());
 
     ok(&quire(&dir, tmp.path(), &["clean", "--profile", "dev"]));
     assert!(!dir.join("target/dev").exists());
@@ -209,7 +209,7 @@ fn builds_with_a_path_dependency() {
     ok(&quire(tmp.path(), tmp.path(), &["new", "paper", "--vcs", "none"]));
     let doc = tmp.path().join("paper");
     fs::write(
-        doc.join("src/main.tex"),
+        doc.join("src/paper.tex"),
         "\\documentclass{article}\n\\usepackage{macros}\n\\begin{document}\n\\macroshello\n\\end{document}\n",
     )
     .unwrap();
@@ -289,7 +289,7 @@ fn json_messages_describe_errors_and_artifacts() {
     let tmp = TempDir::new().unwrap();
     ok(&quire(tmp.path(), tmp.path(), &["new", "paper", "--vcs", "none"]));
     let doc = tmp.path().join("paper");
-    let main = doc.join("src/main.tex");
+    let main = doc.join("src/paper.tex");
     fs::write(
         &main,
         r"\documentclass{article}
@@ -313,7 +313,7 @@ fn json_messages_describe_errors_and_artifacts() {
     let error = messages.iter().find(|m| m["reason"] == "compiler-message").expect("an error message");
     assert_eq!(error["message"]["level"], "error");
     assert_eq!(error["message"]["line"], 3);
-    assert!(error["message"]["file"].as_str().unwrap().ends_with("src/main.tex"));
+    assert!(error["message"]["file"].as_str().unwrap().ends_with("src/paper.tex"));
     assert_eq!(messages.last().unwrap()["success"], false);
 
     fs::write(
@@ -332,7 +332,7 @@ Hi
         let verbose = quire(&doc, tmp.path(), &["build", "-v", "--message-format", "json"]);
         let verbose_err = String::from_utf8_lossy(&verbose.stderr).to_string();
         let tail: Vec<&str> = verbose_err.lines().rev().take(80).collect::<Vec<_>>().into_iter().rev().collect();
-        let main_now = fs::read_to_string(doc.join("src/main.tex")).unwrap_or_default();
+        let main_now = fs::read_to_string(doc.join("src/paper.tex")).unwrap_or_default();
         panic!(
             "no artifact message\nmain.tex now:\n{main_now}\nverbose rerun (exit {:?}):\n{}\nstdout:\n{}\nstderr:\n{}\nlog head: {}\nlog tail:\n{}",
             verbose.status.code(),
@@ -376,7 +376,7 @@ fn arxiv_project(tmp: &Path) -> std::path::PathBuf {
     let doc = tmp.join("paper");
     fs::create_dir_all(doc.join("src/chapters")).unwrap();
     fs::write(
-        doc.join("src/main.tex"),
+        doc.join("src/paper.tex"),
         r"\documentclass{article}
 \usepackage{macros}
 \begin{document}
@@ -414,12 +414,12 @@ fn pack_produces_a_self_contained_reproducible_bundle() {
 
     let entries = zip_entries(&zip_path);
     let names: Vec<&str> = entries.keys().map(String::as_str).collect();
-    assert_eq!(names, vec!["chapters/intro.tex", "macros.sty", "main.bbl", "main.tex"]);
-    assert!(entries["main.tex"].starts_with("\\pdfoutput=1\n"));
-    assert!(entries["main.tex"].contains(r"\def\QuireProfile{release}"));
+    assert_eq!(names, vec!["chapters/intro.tex", "macros.sty", "paper.bbl", "paper.tex"]);
+    assert!(entries["paper.tex"].starts_with("\\pdfoutput=1\n"));
+    assert!(entries["paper.tex"].contains(r"\def\QuireProfile{release}"));
     assert!(!entries["chapters/intro.tex"].contains("SECRET"));
     assert!(entries["chapters/intro.tex"].contains(r"100\% done. %"));
-    assert!(entries["main.bbl"].contains("TeXbook"));
+    assert!(entries["paper.bbl"].contains("TeXbook"));
 
     ok(&quire(&doc, tmp.path(), &["pack"]));
     assert_eq!(fs::read(&zip_path).unwrap(), first, "packing twice gave different bytes");
@@ -437,8 +437,8 @@ fn pack_can_flatten_inputs() {
     ok(&quire(&doc, tmp.path(), &["pack"]));
     let entries = zip_entries(&doc.join("target/arxiv/paper-arxiv.zip"));
     assert!(!entries.contains_key("chapters/intro.tex"));
-    assert!(entries["main.tex"].contains("Intro text"));
-    assert!(!entries["main.tex"].contains(r"\input{chapters/intro}"));
+    assert!(entries["paper.tex"].contains("Intro text"));
+    assert!(!entries["paper.tex"].contains(r"\input{chapters/intro}"));
 }
 
 #[test]
@@ -452,10 +452,10 @@ fn pack_rejects_files_arxiv_would_not_have() {
     // finds it, arXiv would not.
     let outside = tmp.path().join("outside.tex");
     fs::write(&outside, "Outside text.\n").unwrap();
-    let main = fs::read_to_string(doc.join("src/main.tex")).unwrap();
+    let main = fs::read_to_string(doc.join("src/paper.tex")).unwrap();
     let outside_path = outside.to_string_lossy().replace('\\', "/");
     fs::write(
-        doc.join("src/main.tex"),
+        doc.join("src/paper.tex"),
         main.replace(r"\macroshello", &format!(r"\macroshello\input{{{outside_path}}}")),
     )
     .unwrap();
@@ -559,7 +559,7 @@ fn builds_and_packs_with(engine: &str) {
     let tmp = TempDir::new().unwrap();
     ok(&quire(tmp.path(), tmp.path(), &["new", "paper", "--engine", engine, "--vcs", "none"]));
     let doc = tmp.path().join("paper");
-    let main = fs::read_to_string(doc.join("src/main.tex")).unwrap();
+    let main = fs::read_to_string(doc.join("src/paper.tex")).unwrap();
     assert!(main.contains("fontspec"), "the {engine} template should load fontspec");
 
     let built = quire(&doc, tmp.path(), &["build", "--message-format", "json"]);
@@ -572,8 +572,8 @@ fn builds_and_packs_with(engine: &str) {
     let entries = zip_entries(&doc.join("target/arxiv/paper-arxiv.zip"));
     let readme: serde_json::Value = serde_json::from_str(&entries["00README.json"]).unwrap();
     assert_eq!(readme["process"]["compiler"], engine);
-    assert_eq!(readme["sources"][0]["filename"], "main.tex");
-    assert!(!entries["main.tex"].starts_with("\\pdfoutput"), "\\pdfoutput is for pdflatex only");
+    assert_eq!(readme["sources"][0]["filename"], "paper.tex");
+    assert!(!entries["paper.tex"].starts_with("\\pdfoutput"), "\\pdfoutput is for pdflatex only");
 }
 
 #[test]

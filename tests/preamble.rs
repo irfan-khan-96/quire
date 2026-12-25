@@ -50,7 +50,8 @@ fn project(tmp: &Path, body: &str) -> PathBuf {
 }
 
 fn write_main(doc: &Path, preamble: &str, body: &str) {
-    fs::write(doc.join("src/main.tex"), format!("{preamble}\\begin{{document}}\n{body}\n\\end{{document}}\n")).unwrap();
+    fs::write(doc.join("src/paper.tex"), format!("{preamble}\\begin{{document}}\n{body}\n\\end{{document}}\n"))
+        .unwrap();
 }
 
 fn fmt_path(doc: &Path) -> PathBuf {
@@ -111,7 +112,7 @@ fn errors_in_the_body_are_reported_from_the_cached_build() {
     let out = quire(&doc, tmp.path(), &["build"]);
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("main.tex:4: Undefined control sequence"), "{stderr}");
+    assert!(stderr.contains("paper.tex:4: Undefined control sequence"), "{stderr}");
     // No fallback rebuild: the failing run used the format.
     assert!(loaded_format(&doc).starts_with("paper"));
 }

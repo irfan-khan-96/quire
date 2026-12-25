@@ -11,7 +11,7 @@ A buildable document. A manifest needs `[document]`, `[package]`, or both.
 | Key | Default | |
 |---|---|---|
 | `name` | required | Output name: `target/<profile>/<name>.pdf`. Letters, digits, `-` and `_`. |
-| `main` | `"src/main.tex"` | The main `.tex` file, relative to `quire.toml`. |
+| `main` | `"src/main.tex"` | The main `.tex` file, relative to `quire.toml`. `quire new` sets it to `src/<name>.tex`. |
 | `root` | the main file's folder | The folder TeX runs in, relative to `quire.toml`. Paths in `\input`, `\includegraphics` and `\bibliography` are relative to it. Must contain `main`. |
 | `engine` | `"pdflatex"` | `"pdflatex"`, `"xelatex"` or `"lualatex"`. |
 | `texlive` | | TeX Live release to target. Recorded, but not enforced yet. |

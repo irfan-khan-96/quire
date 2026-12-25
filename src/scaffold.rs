@@ -366,8 +366,11 @@ engine = "{engine}"
         return files;
     }
 
+    // A new main file is named after the project, so the PDF (named after
+    // the document) and the main file match: editors that open the PDF
+    // themselves look for `<main file>.pdf`.
     let main =
-        existing_main.map(|(p, _)| p.to_string_lossy().replace('\\', "/")).unwrap_or_else(|| "src/main.tex".into());
+        existing_main.map(|(p, _)| p.to_string_lossy().replace('\\', "/")).unwrap_or_else(|| format!("src/{name}.tex"));
     let root = if existing_main.is_some_and(|(_, from_top)| from_top) {
         "# Paths in the document are relative to this folder, as on arXiv.\nroot = \".\"\n"
     } else {
@@ -409,7 +412,7 @@ class-options = ["draft"]
         ),
         Template::Package => unreachable!(),
     };
-    files.push((PathBuf::from("src/main.tex"), body));
+    files.push((PathBuf::from(main), body));
     files
 }
 
