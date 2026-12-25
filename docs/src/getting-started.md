@@ -19,8 +19,11 @@ paper/
 ├── .gitignore        # ignores target/
 ├── quire.toml
 └── src/
-    └── main.tex
+    └── paper.tex
 ```
+
+The main file is named after the project, like the PDF it builds
+(`target/dev/paper.pdf`), so editors that open the PDF themselves find it.
 
 Templates: `--template article` (the default), `report`, `beamer`, and
 `package`, which creates a reusable package (see [Dependencies](dependencies.md)).
@@ -53,7 +56,7 @@ documents that load `fontspec`, `unicode-math` or `polyglossia`, lualatex for
 ```toml
 [document]
 name = "paper"           # output is target/<profile>/paper.pdf
-main = "src/main.tex"
+main = "src/paper.tex"
 engine = "pdflatex"
 
 [dependencies]
@@ -83,7 +86,7 @@ stopped at, instead of the whole log:
 ```console
 $ quire build
    Compiling paper (pdflatex, profile `dev`)
-error: /home/me/paper/src/main.tex:12: Undefined control sequence.
+error: /home/me/paper/src/paper.tex:12: Undefined control sequence.
   l.12 \secton
               {Results}
 note: full log: target/dev/paper.log
