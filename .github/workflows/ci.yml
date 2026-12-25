@@ -63,15 +63,28 @@ jobs:
         if: matrix.miktex
         shell: pwsh
         run: |
-          choco install miktex --no-progress -y
+          # MiKTeX's servers sometimes time out, so each download is retried,
+          # waiting a little longer each time.
+          function Retry([string]$What, [scriptblock]$Run) {
+            foreach ($attempt in 1..4) {
+              & $Run
+              if ($LASTEXITCODE -eq 0) { return }
+              if ($attempt -lt 4) {
+                Write-Host "::warning::$What failed (attempt $attempt of 4); retrying in $(30 * $attempt)s"
+                Start-Sleep -Seconds (30 * $attempt)
+              }
+            }
+            throw "$What failed 4 times"
+          }
+          Retry "installing MiKTeX" { choco install miktex --no-progress -y }
           $bin = "C:\Program Files\MiKTeX\miktex\bin\x64"
           Add-Content -Path $env:GITHUB_PATH -Value $bin
           # Install missing packages without asking, as most MiKTeX users have it set.
           & "$bin\initexmf.exe" --admin --set-config-value "[MPM]AutoInstall=1"
           & "$bin\initexmf.exe" --set-config-value "[MPM]AutoInstall=1"
-          & "$bin\miktex.exe" --admin packages update-package-database
-          & "$bin\miktex.exe" --admin packages install latexmk
-          & "$bin\miktex.exe" --admin packages install mylatexformat
+          Retry "updating the package database" { & "$bin\miktex.exe" --admin packages update-package-database }
+          Retry "installing latexmk" { & "$bin\miktex.exe" --admin packages install latexmk }
+          Retry "installing mylatexformat" { & "$bin\miktex.exe" --admin packages install mylatexformat }
           & "$bin\initexmf.exe" --admin --update-fndb
           & "$bin\latexmk.exe" -v
       - run: cargo test --locked
