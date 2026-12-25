@@ -26,9 +26,10 @@ jobs:
         include:
           - { name: linux-x86_64, os: ubuntu-latest, targets: x86_64-unknown-linux-musl }
           - { name: linux-aarch64, os: ubuntu-24.04-arm, targets: aarch64-unknown-linux-musl }
-          # Both macOS builds share one runner: macOS runners are often scarce,
+          # Both macOS builds share one Intel runner, which cross-compiles the
+          # Apple Silicon build. Apple Silicon (arm64) runners are often scarce,
           # and a job still waiting after 15 minutes is cancelled.
-          - { name: macos, os: macos-latest, targets: aarch64-apple-darwin x86_64-apple-darwin }
+          - { name: macos, os: macos-15-intel, targets: aarch64-apple-darwin x86_64-apple-darwin }
           - { name: windows-x86_64, os: windows-latest, targets: x86_64-pc-windows-msvc }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -83,6 +84,13 @@ jobs:
             fi
           done
           ls -l dist
+      - name: Check the binaries are for the right CPU
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          lipo -archs target/aarch64-apple-darwin/release/quire | grep -qx arm64
+          lipo -archs target/x86_64-apple-darwin/release/quire | grep -qx x86_64
+          target/x86_64-apple-darwin/release/quire --version
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: quire-${{ matrix.name }}
