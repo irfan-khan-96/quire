@@ -34,7 +34,11 @@ impl Project {
         for key in manifest.unused.keys() {
             shell::warn(format!("unused manifest key `{key}` in {MANIFEST_NAME}"));
         }
-        Ok(Project { root: root.to_path_buf(), manifest })
+        // The full path: on Windows the current directory can be a short
+        // (8.3) name like `C:\Users\RUNNER~1\...`, and latexmk refuses any
+        // file name containing `~`.
+        let root = normalize(root).unwrap_or_else(|_| root.to_path_buf());
+        Ok(Project { root, manifest })
     }
 
     pub fn manifest_path(&self) -> PathBuf {

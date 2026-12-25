@@ -61,7 +61,9 @@ fn dependency_item(project: &Project, args: &AddArgs) -> Result<(Item, String)> 
     if let Some(path) = &args.path {
         // Store paths relative to the project root, as quire.toml interprets
         // them, so the manifest still works when the project moves.
+        // In the same full form as the project root (see `Project::load`).
         let cwd = std::env::current_dir()?;
+        let cwd = crate::project::normalize(&cwd).unwrap_or(cwd);
         let stored = if cwd == project.root {
             path.clone()
         } else {
