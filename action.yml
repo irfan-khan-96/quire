@@ -16,8 +16,11 @@ inputs:
     description: Directory containing quire.toml.
     default: "."
   version:
-    description: quire release to install (`latest`, a tag like `v0.1.0`, or `source` to build this checkout of the action).
-    default: latest
+    description: >-
+      quire release to install: a tag like `v0.1.2`, `latest`, or `source` to build this checkout of the
+      action. Default: the release the action itself is pinned to (`uses: irfan-khan-96/quire@v0.1.2`
+      installs quire v0.1.2), or `latest` when it is pinned to a branch or commit.
+    default: ""
   tex:
     description: "TeX installation on Linux runners: `standard` (common LaTeX packages, biber), `full` (texlive-full, slow), or `none` (already installed)."
     default: standard
@@ -38,61 +41,91 @@ outputs:
 
 runs:
   using: composite
+  # Inputs reach the scripts through environment variables, never pasted into
+  # them, so a value cannot inject shell code.
   steps:
+    - name: Pick the quire version
+      id: version
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        ACTION_REF: ${{ github.action_ref }}
+      run: |
+        if [ -z "$VERSION" ]; then
+          case "$ACTION_REF" in
+            v[0-9]*) VERSION="$ACTION_REF" ;;
+            *) VERSION=latest ;;
+          esac
+        fi
+        echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
     - name: Install TeX Live
       if: runner.os == 'Linux' && inputs.tex != 'none'
       shell: bash
+      env:
+        TEX: ${{ inputs.tex }}
       run: |
-        case "${{ inputs.tex }}" in
+        case "$TEX" in
           full) packages="texlive-full" ;;
           standard) packages="latexmk texlive-latex-recommended texlive-latex-extra texlive-fonts-recommended texlive-bibtex-extra texlive-science biber lmodern cm-super" ;;
-          *) echo "::error::unknown tex input '${{ inputs.tex }}' (use standard, full or none)"; exit 1 ;;
+          *) echo "::error::unknown tex input '$TEX' (use standard, full or none)"; exit 1 ;;
         esac
         sudo apt-get update -q
         sudo apt-get install -y -q --no-install-recommends $packages
 
     - name: Install quire from source
-      if: inputs.version == 'source'
+      if: steps.version.outputs.version == 'source'
       shell: bash
-      run: cargo install --locked --quiet --path "${{ github.action_path }}" --root "$RUNNER_TEMP/quire"  && echo "$RUNNER_TEMP/quire/bin" >> "$GITHUB_PATH"
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: cargo install --locked --quiet --path "$ACTION_PATH" --root "$RUNNER_TEMP/quire" && echo "$RUNNER_TEMP/quire/bin" >> "$GITHUB_PATH"
 
     - name: Install quire
-      if: inputs.version != 'source' && runner.os != 'Windows'
+      if: steps.version.outputs.version != 'source' && runner.os != 'Windows'
       shell: bash
       env:
-        QUIRE_VERSION: ${{ inputs.version }}
+        QUIRE_VERSION: ${{ steps.version.outputs.version }}
         QUIRE_INSTALL_DIR: ${{ runner.temp }}/quire/bin
-      run: sh "${{ github.action_path }}/install.sh" && echo "$QUIRE_INSTALL_DIR" >> "$GITHUB_PATH"
+        ACTION_PATH: ${{ github.action_path }}
+      run: sh "$ACTION_PATH/install.sh" && echo "$QUIRE_INSTALL_DIR" >> "$GITHUB_PATH"
 
     - name: Install quire (Windows)
-      if: inputs.version != 'source' && runner.os == 'Windows'
+      if: steps.version.outputs.version != 'source' && runner.os == 'Windows'
       shell: pwsh
       env:
-        QUIRE_VERSION: ${{ inputs.version }}
+        QUIRE_VERSION: ${{ steps.version.outputs.version }}
         QUIRE_INSTALL_DIR: ${{ runner.temp }}\quire\bin
         QUIRE_NO_MODIFY_PATH: "1"
+        ACTION_PATH: ${{ github.action_path }}
       run: |
-        & "${{ github.action_path }}/install.ps1"
+        & "$env:ACTION_PATH/install.ps1"
         Add-Content -Path $env:GITHUB_PATH -Value $env:QUIRE_INSTALL_DIR
 
     - name: Run quire ${{ inputs.command }}
       id: run
       shell: bash
       working-directory: ${{ inputs.working-directory }}
+      env:
+        COMMAND: ${{ inputs.command }}
+        ARGS: ${{ inputs.args }}
+        LOCKED: ${{ inputs.locked }}
+        WORKDIR: ${{ inputs.working-directory }}
       run: |
-        case "${{ inputs.command }}" in
+        case "$COMMAND" in
           build) path="target/*/*.pdf" ;;
           pack) path="target/arxiv/*.zip" ;;
-          *) echo "::error::unknown command '${{ inputs.command }}' (use build or pack)"; exit 1 ;;
+          *) echo "::error::unknown command '$COMMAND' (use build or pack)"; exit 1 ;;
         esac
         locked=""
-        if [ "${{ inputs.locked }}" = "true" ]; then locked="--locked"; fi
-        quire ${{ inputs.command }} $locked ${{ inputs.args }}
-        echo "path=${{ inputs.working-directory }}/$path" >> "$GITHUB_OUTPUT"
+        if [ "$LOCKED" = "true" ]; then locked="--locked"; fi
+        # ARGS is split into words on purpose (`--profile draft`), but never run as code.
+        set -f
+        quire "$COMMAND" $locked $ARGS
+        echo "path=$WORKDIR/$path" >> "$GITHUB_OUTPUT"
 
     - name: Upload ${{ inputs.artifact-name }}
       if: inputs.upload == 'true'
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
       with:
         name: ${{ inputs.artifact-name }}
         path: ${{ steps.run.outputs.path }}

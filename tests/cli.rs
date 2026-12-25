@@ -102,6 +102,41 @@ fn git_urls_cannot_pass_options_to_git() {
 }
 
 #[test]
+fn init_names_awkward_folders_and_ignores_target() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path().join("my paper v2.1");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join(".gitignore"), "*.aux").unwrap();
+    ok(&quire(&dir, tmp.path(), &["init", "--vcs", "none"]));
+    assert!(fs::read_to_string(dir.join("quire.toml")).unwrap().contains("name = \"my-paper-v2-1\""));
+    assert_eq!(fs::read_to_string(dir.join(".gitignore")).unwrap(), "*.aux\n/target/\n");
+}
+
+#[test]
+fn add_path_from_a_subfolder_stays_relative() {
+    let tmp = TempDir::new().unwrap();
+    ok(&quire(tmp.path(), tmp.path(), &["new", "macros", "--template", "package", "--vcs", "none"]));
+    ok(&quire(tmp.path(), tmp.path(), &["new", "paper", "--vcs", "none"]));
+    let doc = tmp.path().join("paper");
+    ok(&quire(&doc.join("src"), tmp.path(), &["add", "macros", "--path", "../../macros"]));
+    let manifest = fs::read_to_string(doc.join("quire.toml")).unwrap();
+    assert!(manifest.contains("macros = { path = \"../macros\" }"), "{manifest}");
+}
+
+#[test]
+fn locked_errors_put_help_on_its_own_line() {
+    let tmp = TempDir::new().unwrap();
+    ok(&quire(tmp.path(), tmp.path(), &["new", "paper", "--vcs", "none"]));
+    let dir = tmp.path().join("paper");
+    let manifest = fs::read_to_string(dir.join("quire.toml")).unwrap();
+    let edited = manifest.replace("[dependencies]", "[dependencies]\nx = { git = \"https://example.invalid/x.git\" }");
+    fs::write(dir.join("quire.toml"), edited).unwrap();
+    let out = quire(&dir, tmp.path(), &["fetch", "--locked"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("--locked was given\nhelp: run `quire fetch`"), "{stderr}");
+}
+
+#[test]
 fn failed_add_leaves_manifest_unchanged() {
     let tmp = TempDir::new().unwrap();
     ok(&quire(tmp.path(), tmp.path(), &["new", "paper", "--vcs", "none"]));

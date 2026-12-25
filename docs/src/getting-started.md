@@ -91,3 +91,11 @@ error: could not compile `paper`
 ```
 
 Add `-v` to see latexmk's complete output.
+
+## Building someone else's project
+
+Building a document runs code from the project, as building with latexmk
+does. The project can contain a `latexmkrc`, which is Perl that latexmk
+runs. It can also set `latexmk-args` or `pretex` in `quire.toml`, and
+`shell-escape = true` lets TeX run any program. Build a project you didn't
+write only if you trust it, or build it in a container or a virtual machine.

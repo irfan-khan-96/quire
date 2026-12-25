@@ -153,9 +153,19 @@ pub fn resolve(project: &Project, update: &Update, policy: Policy) -> Result<Res
                     true => None,
                     false => old_lock.find(&name, &source).map(|p| p.rev.clone()),
                 };
+                // The revision names a cache folder and is passed to git, so it
+                // must be a plain commit hash.
+                if let Some(rev) = &locked
+                    && !is_commit_hash(rev)
+                {
+                    bail!(
+                        "quire.lock gives `{name}` the revision `{rev}`, which is not a commit hash\n\
+                         help: run `quire update {name}` to pick a new revision"
+                    );
+                }
                 if locked.is_none() && policy.locked {
                     bail!(
-                        "`{name}` ({source}) is not in quire.lock, and --locked was given
+                        "`{name}` ({source}) is not in quire.lock, and --locked was given\n\
                          help: run `quire fetch` without --locked and commit quire.lock"
                     );
                 }
@@ -204,7 +214,7 @@ pub fn resolve(project: &Project, update: &Update, policy: Policy) -> Result<Res
     if needs_write {
         if policy.locked {
             bail!(
-                "quire.lock needs to be updated, but --locked was given
+                "quire.lock needs to be updated, but --locked was given\n\
                  help: run `quire fetch` without --locked and commit quire.lock"
             );
         }
@@ -262,7 +272,16 @@ fn visit_package(
         );
     }
     enqueue(queue, &manifest, root, name, repo_root)?;
-    normalize(&root.join(&pkg.tex_dir)).with_context(|| format!("`tex-dir` of package `{name}`"))
+    let tex_dir = normalize(&root.join(&pkg.tex_dir)).with_context(|| format!("`tex-dir` of package `{name}`"))?;
+    if !tex_dir.starts_with(normalize(root)?) {
+        bail!("`tex-dir` of package `{name}` (`{}`) must be inside the package", tex_path(&pkg.tex_dir));
+    }
+    Ok(tex_dir)
+}
+
+/// A full SHA-1 or SHA-256 commit hash.
+fn is_commit_hash(rev: &str) -> bool {
+    matches!(rev.len(), 40 | 64) && rev.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn source_id(spec: &DepSpec, base: &Path) -> String {
@@ -321,6 +340,14 @@ pub fn search_path_value(dirs: &[PathBuf], existing: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_commit_hashes_are_revisions() {
+        assert!(is_commit_hash(&"a1".repeat(20)));
+        assert!(is_commit_hash(&"0".repeat(64)));
+        assert!(!is_commit_hash("main"));
+        assert!(!is_commit_hash(&format!("../{}", "a".repeat(37))));
+    }
 
     #[test]
     fn search_path_appends_default() {
