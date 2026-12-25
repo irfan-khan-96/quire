@@ -33,6 +33,20 @@ fn has(tool: &str) -> bool {
     found
 }
 
+/// Whether `engine` (e.g. `xelatex`) can be used. In CI, `QUIRE_REQUIRE_ENGINES`
+/// lists the engines that are installed, so their tests must run, not skip.
+fn has_engine(engine: &str) -> bool {
+    let found = has("latexmk") && Command::new(engine).arg("--version").output().is_ok();
+    if !found {
+        let required = std::env::var("QUIRE_REQUIRE_ENGINES").unwrap_or_default();
+        assert!(
+            !required.split(',').any(|e| e.trim() == engine),
+            "QUIRE_REQUIRE_ENGINES lists {engine}, but it or latexmk is missing"
+        );
+    }
+    found
+}
+
 fn git(dir: &Path, args: &[&str]) {
     let status = Command::new("git")
         .current_dir(dir)
@@ -534,4 +548,40 @@ fn init_compiles_from_the_top_folder_when_the_arxiv_readme_says_so() {
     let manifest = fs::read_to_string(doc.join("quire.toml")).unwrap();
     assert!(manifest.contains("main = \"EJ/paper.tex\""), "{manifest}");
     assert!(manifest.contains("root = \".\""), "{manifest}");
+}
+
+/// A new document for `engine` builds, and its arXiv bundle compiles on its own
+/// and names the engine in 00README.json.
+fn builds_and_packs_with(engine: &str) {
+    if !has_engine(engine) {
+        return;
+    }
+    let tmp = TempDir::new().unwrap();
+    ok(&quire(tmp.path(), tmp.path(), &["new", "paper", "--engine", engine, "--vcs", "none"]));
+    let doc = tmp.path().join("paper");
+    let main = fs::read_to_string(doc.join("src/main.tex")).unwrap();
+    assert!(main.contains("fontspec"), "the {engine} template should load fontspec");
+
+    let built = quire(&doc, tmp.path(), &["build", "--message-format", "json"]);
+    let text = ok(&built);
+    assert!(doc.join("target/dev/paper.pdf").is_file(), "{text}");
+    assert!(!doc.join("target/dev/preamble").exists(), "the preamble cache is for pdflatex only");
+
+    let packed = ok(&quire(&doc, tmp.path(), &["pack"]));
+    assert!(packed.contains(&format!("support for {engine}")), "{packed}");
+    let entries = zip_entries(&doc.join("target/arxiv/paper-arxiv.zip"));
+    let readme: serde_json::Value = serde_json::from_str(&entries["00README.json"]).unwrap();
+    assert_eq!(readme["process"]["compiler"], engine);
+    assert_eq!(readme["sources"][0]["filename"], "main.tex");
+    assert!(!entries["main.tex"].starts_with("\\pdfoutput"), "\\pdfoutput is for pdflatex only");
+}
+
+#[test]
+fn builds_and_packs_with_xelatex() {
+    builds_and_packs_with("xelatex");
+}
+
+#[test]
+fn builds_and_packs_with_lualatex() {
+    builds_and_packs_with("lualatex");
 }

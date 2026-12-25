@@ -26,17 +26,21 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
 
   test:
-    name: Test (${{ matrix.os }}${{ matrix.tex && ', with TeX' || '' }})
+    name: Test (${{ matrix.os }}${{ matrix.tex && ', with TeX' || matrix.miktex && ', with MiKTeX' || '' }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          # Linux runs the full suite, including real LaTeX builds.
+          # Linux runs the full suite with TeX Live and all three engines.
           - os: ubuntu-latest
             tex: true
-          # macOS and Windows cover paths, file locks and git; the tests that
-          # need latexmk skip themselves there.
+          # Windows with MiKTeX, which differs from TeX Live in how it finds
+          # formats and installs packages on demand.
+          - os: windows-latest
+            miktex: true
+          # Without TeX: paths, file locks and git. The tests that need
+          # latexmk skip themselves.
           - os: macos-latest
           - os: windows-latest
     steps:
@@ -49,11 +53,28 @@ jobs:
         if: matrix.tex
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends latexmk texlive-latex-base texlive-latex-extra
+          sudo apt-get install -y --no-install-recommends latexmk texlive-latex-base texlive-latex-extra \
+            texlive-xetex texlive-luatex texlive-fonts-recommended lmodern
+      - name: Install MiKTeX
+        if: matrix.miktex
+        shell: pwsh
+        run: |
+          choco install miktex --no-progress -y
+          $bin = "C:\Program Files\MiKTeX\miktex\bin\x64"
+          Add-Content -Path $env:GITHUB_PATH -Value $bin
+          # Install missing packages without asking, as most MiKTeX users have it set.
+          & "$bin\initexmf.exe" --admin --set-config-value "[MPM]AutoInstall=1"
+          & "$bin\initexmf.exe" --set-config-value "[MPM]AutoInstall=1"
+          & "$bin\miktex.exe" --admin packages update-package-database
+          & "$bin\miktex.exe" --admin packages install latexmk
+          & "$bin\miktex.exe" --admin packages install mylatexformat
+          & "$bin\initexmf.exe" --admin --update-fndb
+          & "$bin\latexmk.exe" -v
       - run: cargo test --locked
         env:
           # Where TeX is installed, tests that need it must run, not skip.
-          QUIRE_REQUIRE_TEX: ${{ matrix.tex && '1' || '' }}
+          QUIRE_REQUIRE_TEX: ${{ (matrix.tex || matrix.miktex) && '1' || '' }}
+          QUIRE_REQUIRE_ENGINES: ${{ (matrix.tex || matrix.miktex) && 'xelatex,lualatex' || '' }}
 
   action:
     name: GitHub Action on the example project
