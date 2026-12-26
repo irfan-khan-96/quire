@@ -3,7 +3,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 
@@ -15,8 +14,6 @@ pub enum Template {
     Article,
     Report,
     Beamer,
-    /// A reusable package of .sty/.cls files, with a documentation document
-    Package,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -53,7 +50,7 @@ pub fn new_project(path: &Path, args: &NewArgs) -> Result<()> {
     let files = template_files(&name, args.template, args.engine.unwrap_or(Engine::Pdflatex), None);
     write_files(path, &files)?;
     init_vcs(path, args.vcs);
-    shell::status("Created", format!("{} `{name}` in `{}`", describe(args.template), path.display()));
+    shell::status("Created", format!("document `{name}` in `{}`", path.display()));
     Ok(())
 }
 
@@ -63,7 +60,7 @@ pub fn init_project(dir: &Path, args: &NewArgs) -> Result<()> {
     }
     let name = project_name(dir, args)?;
     // Adopt an existing document instead of adding a template next to it.
-    let existing = if args.template == Template::Package { None } else { find_existing_main(dir) };
+    let existing = find_existing_main(dir);
     let mut engine = args.engine.unwrap_or(Engine::Pdflatex);
     if let Some(found) = &existing {
         shell::note(format!("using existing `{}` as the main file", found.main.display()));
@@ -87,15 +84,8 @@ pub fn init_project(dir: &Path, args: &NewArgs) -> Result<()> {
     write_files(dir, &files)?;
     ignore_target(dir)?;
     init_vcs(dir, args.vcs);
-    shell::status("Created", format!("{} `{name}`", describe(args.template)));
+    shell::status("Created", format!("document `{name}`"));
     Ok(())
-}
-
-fn describe(template: Template) -> &'static str {
-    match template {
-        Template::Package => "package",
-        _ => "document",
-    }
 }
 
 fn project_name(path: &Path, args: &NewArgs) -> Result<String> {
@@ -327,45 +317,6 @@ fn template_files(
     let title = tex_escape(name);
     let pre = preamble(engine);
 
-    if template == Template::Package {
-        let macro_name: String = name.chars().filter(|c| c.is_ascii_alphabetic()).collect();
-        let macro_name = if macro_name.is_empty() { "pkg".to_string() } else { macro_name };
-        files.push((
-            PathBuf::from(MANIFEST_NAME),
-            format!(
-                r#"[package]
-name = "{name}"
-version = "0.1.0"
-description = ""
-# Directory exposed to TeX for projects that depend on this package.
-tex-dir = "tex"
-
-# The package documentation, built with `quire build`.
-[document]
-name = "{name}-doc"
-main = "doc/{name}-doc.tex"
-engine = "{engine}"
-
-[dependencies]
-"#
-            ),
-        ));
-        files.push((
-            PathBuf::from(format!("tex/{name}.sty")),
-            format!(
-                "\\NeedsTeXFormat{{LaTeX2e}}\n\\ProvidesPackage{{{name}}}[{} v0.1.0 {title}]\n\n\\newcommand\\{macro_name}hello{{Hello from \\texttt{{{title}}}!}}\n\n\\endinput\n",
-                today()
-            ),
-        ));
-        files.push((
-            PathBuf::from(format!("doc/{name}-doc.tex")),
-            format!(
-                "\\documentclass{{article}}\n{pre}\\usepackage{{{name}}}\n\n\\title{{The \\texttt{{{title}}} package}}\n\\date{{\\today}}\n\n\\begin{{document}}\n\\maketitle\n\n\\section{{Usage}}\n\\verb|\\usepackage{{{name}}}| provides \\verb|\\{macro_name}hello|: \\{macro_name}hello\n\\end{{document}}\n"
-            ),
-        ));
-        return files;
-    }
-
     // A new main file is named after the project, so the PDF (named after
     // the document) and the main file match: editors that open the PDF
     // themselves look for `<main file>.pdf`.
@@ -385,9 +336,7 @@ main = "{main}"
 {root}engine = "{engine}"
 
 [dependencies]
-# Packages from your TeX distribution:
-# siunitx = "*"
-# Local or git packages (anything with .sty/.cls files, or a quire [package]):
+# Folders or git repositories of .sty, .cls and .bib files you share between papers:
 # lab-macros = {{ path = "../lab-macros" }}
 # uni-thesis = {{ git = "https://github.com/org/uni-thesis", tag = "v1.0" }}
 
@@ -410,26 +359,9 @@ class-options = ["draft"]
         Template::Beamer => format!(
             "\\documentclass{{beamer}}\n{pre}\n{PROFILE_LINE}\n\\title{{{title}}}\n\\author{{}}\n\\date{{\\today}}\n\n\\begin{{document}}\n\n\\begin{{frame}}\n  \\titlepage\n\\end{{frame}}\n\n\\begin{{frame}}{{Introduction}}\n  Built with quire (profile: \\QuireProfile).\n\\end{{frame}}\n\n\\end{{document}}\n"
         ),
-        Template::Package => unreachable!(),
     };
     files.push((PathBuf::from(main), body));
     files
-}
-
-/// Today's date as `YYYY/MM/DD`, the format `\ProvidesPackage` expects.
-fn today() -> String {
-    let days = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() / 86_400).unwrap_or(0) as i64;
-    // Howard Hinnant's civil-from-days algorithm.
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!("{year:04}/{month:02}/{day:02}")
 }
 
 #[cfg(test)]
@@ -439,7 +371,7 @@ mod tests {
 
     #[test]
     fn templates_produce_valid_manifests() {
-        for template in [Template::Article, Template::Report, Template::Beamer, Template::Package] {
+        for template in [Template::Article, Template::Report, Template::Beamer] {
             let files = template_files("my_doc", template, Engine::Lualatex, None);
             let (_, manifest) = files.iter().find(|(p, _)| p == Path::new(MANIFEST_NAME)).unwrap();
             let m = Manifest::parse(manifest).unwrap();
@@ -516,7 +448,7 @@ mod tests {
         assert!(found.from_top);
         let files = template_files("p", Template::Article, Engine::Pdflatex, Some((&found.main, found.from_top)));
         let (_, manifest) = files.iter().find(|(p, _)| p == Path::new(MANIFEST_NAME)).unwrap();
-        let doc = Manifest::parse(manifest).unwrap().document.unwrap();
+        let doc = Manifest::parse(manifest).unwrap().document;
         assert_eq!(doc.root.as_deref(), Some(Path::new(".")));
     }
 
@@ -541,12 +473,5 @@ mod tests {
         assert_eq!(name_from_folder("my paper v2.1"), "my-paper-v2-1");
         assert_eq!(name_from_folder("thesis_2026"), "thesis_2026");
         assert_eq!(name_from_folder("(draft)"), "draft");
-    }
-
-    #[test]
-    fn date_is_well_formed() {
-        let d = today();
-        assert_eq!(d.len(), 10);
-        assert!(d.starts_with("20"));
     }
 }

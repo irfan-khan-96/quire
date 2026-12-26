@@ -24,7 +24,12 @@ const TOOLS: &[Tool] = &[
     Tool { program: "pdflatex", version_arg: "--version", purpose: "engine = \"pdflatex\"", required: false },
     Tool { program: "xelatex", version_arg: "--version", purpose: "engine = \"xelatex\"", required: false },
     Tool { program: "lualatex", version_arg: "--version", purpose: "engine = \"lualatex\"", required: false },
-    Tool { program: "kpsewhich", version_arg: "--version", purpose: "checks distribution packages", required: false },
+    Tool {
+        program: "kpsewhich",
+        version_arg: "--version",
+        purpose: "finds files in the TeX distribution",
+        required: false,
+    },
     Tool { program: "biber", version_arg: "--version", purpose: "biblatex bibliographies", required: false },
     Tool { program: "git", version_arg: "--version", purpose: "git dependencies, `quire new`", required: false },
 ];

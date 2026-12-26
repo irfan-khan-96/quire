@@ -1,18 +1,15 @@
 # Roadmap
 
-quire builds documents, manages path and git dependencies, and packs for
-arXiv today. Packages from the TeX distribution still come from whatever TeX
-Live or MiKTeX is installed. The next phases make those reproducible too.
+quire has one job: if `quire pack` says a bundle is ready, arXiv compiles it.
+What's next is whatever makes that more certain.
 
-- **TeX Live packages.** Read `texlive.tlpdb`, find the packages a document
-  uses by recording the files a build opens (`-recorder`) and mapping them to
-  TeX Live packages, then lock each one to a TeX Live year, revision and
-  checksum.
-- **A per-project TeX tree.** A shared, checksum-verified cache that builds
-  each project's TeX tree from a frozen TeX Live archive, so `texlive = "2025"`
-  in `quire.toml` is enforced.
-- **More submission targets.** Check bundles against arXiv's exact TeX Live
-  version, and add journal targets (`--target ieee|acm|springer`) that check
-  fonts are embedded, there are no Type 3 fonts, and the PDF is PDF/A.
-- **Beyond.** Pin the engine and fonts, `quire publish` to CTAN, and
-  third-party `quire-<cmd>` subcommands.
+- **Closer to arXiv's TeX Live.** Bundles are checked in the final TeX Live
+  image of each year, while arXiv froze its own copy partway through. Checking
+  against that exact state would close the gap.
+- **Plain `latex` (DVI).** arXiv still compiles papers this way, and quire
+  can't build them yet.
+- **A larger test corpus**, so that more kinds of papers are checked every
+  night.
+
+Not planned: installing TeX packages, which TeX Live and MiKTeX already do, or
+publishing packages to CTAN.

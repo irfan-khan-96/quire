@@ -214,7 +214,7 @@ fn run(cli: Cli) -> Result<bool> {
             let project = Project::discover()?;
             for name in &names {
                 if !project.manifest.dependencies.contains_key(name) {
-                    bail!("`{name}` is not a direct dependency of `{}`", project.manifest.name());
+                    bail!("`{name}` is not a dependency of `{}`", project.manifest.name());
                 }
             }
             let update = if names.is_empty() { Update::All } else { Update::Only(names) };
@@ -229,13 +229,10 @@ fn run(cli: Cli) -> Result<bool> {
 fn report_deps(resolution: &resolve::Resolution) {
     for dep in &resolution.deps {
         let source = match &dep.source {
-            resolve::Source::TexLive { version } => format!("TeX distribution ({version})"),
-            resolve::Source::Path => {
-                format!("path {}", dep.root.as_ref().map(|p| project::tex_path(p)).unwrap_or_default())
-            }
+            resolve::Source::Path => format!("path {}", project::tex_path(&dep.root)),
             resolve::Source::Git { url, rev } => format!("git {url} @ {}", &rev[..rev.len().min(12)]),
         };
-        shell::status("Resolved", format!("{} — {source} (required by {})", dep.name, dep.required_by));
+        shell::status("Resolved", format!("{} — {source}", dep.name));
     }
     if resolution.deps.is_empty() {
         shell::status("Resolved", "no dependencies");

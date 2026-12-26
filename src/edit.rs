@@ -14,13 +14,13 @@ use crate::shell;
 
 #[derive(Debug, clap::Args)]
 pub struct AddArgs {
-    /// Dependency name (for a TeX distribution package, its name, e.g. `siunitx`)
+    /// A name for the dependency
     pub name: String,
     /// Use a local directory
-    #[arg(long, conflicts_with_all = ["git", "version"])]
+    #[arg(long, conflicts_with = "git")]
     pub path: Option<String>,
     /// Use a git repository
-    #[arg(long, conflicts_with = "version")]
+    #[arg(long)]
     pub git: Option<String>,
     /// Git tag to use
     #[arg(long, requires = "git", conflicts_with_all = ["branch", "rev"])]
@@ -31,9 +31,6 @@ pub struct AddArgs {
     /// Git commit to use
     #[arg(long, requires = "git")]
     pub rev: Option<String>,
-    /// Version requirement for a TeX distribution package
-    #[arg(long)]
-    pub version: Option<String>,
 }
 
 pub fn add(project: &Project, args: &AddArgs, policy: Policy) -> Result<()> {
@@ -88,8 +85,11 @@ fn dependency_item(project: &Project, args: &AddArgs) -> Result<(Item, String)> 
         }
         return Ok((value(t), description));
     }
-    let version = args.version.clone().unwrap_or_else(|| "*".to_string());
-    Ok((value(version.as_str()), format!("TeX distribution, version {version}")))
+    bail!(
+        "where does `{0}` come from? Pass --path <folder> or --git <url>\n\
+         help: packages of your TeX distribution need no entry; just use \\usepackage{{{0}}}",
+        args.name
+    )
 }
 
 /// `path` with `.` and `..` removed by editing the path itself (the folders

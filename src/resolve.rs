@@ -1,7 +1,8 @@
-//! Dependency resolution: walks path and git dependencies (and their own
-//! `quire.toml` dependencies), checks for conflicts, and maintains `quire.lock`.
+//! Dependency resolution: finds the folder of each path and git dependency
+//! and maintains `quire.lock`. Only the dependencies in the project's own
+//! `quire.toml` count: a dependency's `quire.toml`, if it has one, is not used.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::env;
 use std::ffi::OsString;
 use std::fs;
@@ -12,13 +13,12 @@ use anyhow::{Context, Result, bail};
 use crate::filelock::{self, FileLock};
 use crate::git;
 use crate::lock::{LockedPackage, Lockfile};
-use crate::manifest::{DepSpec, MANIFEST_NAME, Manifest};
+use crate::manifest::{DepSpec, MANIFEST_NAME, RawDependency};
 use crate::project::{Project, normalize, quire_home, tex_path};
 use crate::shell;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
-    TexLive { version: String },
     Path,
     Git { url: String, rev: String },
 }
@@ -27,17 +27,11 @@ pub enum Source {
 pub struct ResolvedDep {
     pub name: String,
     pub source: Source,
-    /// Package root on disk (path and git dependencies only).
-    pub root: Option<PathBuf>,
-    /// Directory added to TeX's search path (path and git dependencies only).
-    pub tex_dir: Option<PathBuf>,
-    /// Who asked for this dependency.
-    pub required_by: String,
+    /// The dependency's folder, which TeX searches recursively.
+    pub root: PathBuf,
 }
 
 pub struct Resolution {
-    /// The project's own `[package]` tex directory, if it has one.
-    pub own_tex_dir: Option<PathBuf>,
     pub deps: Vec<ResolvedDep>,
 }
 
@@ -66,16 +60,6 @@ pub struct Policy {
     pub offline: bool,
 }
 
-struct Pending {
-    name: String,
-    spec: DepSpec,
-    base: PathBuf,
-    required_by: String,
-    /// Set when the requiring package came from git: path dependencies must
-    /// then stay inside that repository.
-    repo_root: Option<PathBuf>,
-}
-
 pub fn resolve(project: &Project, update: &Update, policy: Policy) -> Result<Resolution> {
     if policy.locked && !matches!(update, Update::None) {
         bail!("cannot update dependencies with --locked or --frozen");
@@ -84,61 +68,16 @@ pub fn resolve(project: &Project, update: &Update, policy: Policy) -> Result<Res
     let old_lock = Lockfile::load(&lock_path)?;
     let mut new_lock = Lockfile::default();
 
-    let manifest = &project.manifest;
-    let own_tex_dir = match &manifest.package {
-        Some(pkg) => Some(
-            normalize(&project.root.join(&pkg.tex_dir))
-                .with_context(|| format!("`package.tex-dir` of `{}`", pkg.name))?,
-        ),
-        None => None,
-    };
-
-    let mut queue = VecDeque::new();
-    enqueue(&mut queue, manifest, &project.root, manifest.name(), None)?;
-
-    // name -> source id, to detect the same name coming from two places.
-    let mut seen: BTreeMap<String, String> = BTreeMap::new();
     let mut deps = Vec::new();
     let mut home: Option<PathBuf> = None;
     // Held while the shared git cache is in use.
     let mut cache_lock: Option<FileLock> = None;
 
-    while let Some(Pending { name, spec, base, required_by, repo_root }) = queue.pop_front() {
-        let id = source_id(&spec, &base);
-        if let Some(previous) = seen.get(&name) {
-            if *previous == id {
-                continue;
-            }
-            bail!(
-                "dependency `{name}` is requested from two different sources:\n  {previous}\n  {id} (required by `{required_by}`)"
-            );
-        }
-        seen.insert(name.clone(), id.clone());
-
-        let (source, root, dep_repo_root) = match spec {
-            DepSpec::TexLive { version } => {
-                deps.push(ResolvedDep {
-                    name,
-                    source: Source::TexLive { version },
-                    root: None,
-                    tex_dir: None,
-                    required_by,
-                });
-                continue;
-            }
+    for (name, raw) in &project.manifest.dependencies {
+        let (source, root) = match raw.to_spec(name)? {
             DepSpec::Path { path } => {
-                let root = normalize(&base.join(&path));
-                if let Some(repo) = &repo_root
-                    && !root.as_ref().is_ok_and(|r| r.starts_with(repo))
-                {
-                    bail!(
-                        "`{required_by}` comes from git, so its path dependency `{name}` (`{}`) must be inside the same repository\n\
-                             help: make `{name}` a git dependency in `{required_by}`'s quire.toml",
-                        tex_path(&path)
-                    );
-                }
-                let root = root.with_context(|| format!("path dependency `{name}` (required by `{required_by}`)"))?;
-                (Source::Path, root, repo_root.clone())
+                let root = normalize(&project.root.join(&path)).with_context(|| format!("path dependency `{name}`"))?;
+                (Source::Path, root)
             }
             DepSpec::Git { url, reference } => {
                 if home.is_none() {
@@ -149,9 +88,9 @@ pub fn resolve(project: &Project, update: &Update, policy: Policy) -> Result<Res
                     cache_lock = Some(filelock::acquire(&home.join(".package-cache"), "package cache")?);
                 }
                 let source = format!("git+{url}{}", reference.query());
-                let locked = match update.includes(&name) {
+                let locked = match update.includes(name) {
                     true => None,
-                    false => old_lock.find(&name, &source).map(|p| p.rev.clone()),
+                    false => old_lock.find(name, &source).map(|p| p.rev.clone()),
                 };
                 // The revision names a cache folder and is passed to git, so it
                 // must be a plain commit hash.
@@ -169,7 +108,7 @@ pub fn resolve(project: &Project, update: &Update, policy: Policy) -> Result<Res
                          help: run `quire fetch` without --locked and commit quire.lock"
                     );
                 }
-                let db = git::ensure_db(home, &name, &url, policy.offline)?;
+                let db = git::ensure_db(home, name, &url, policy.offline)?;
                 let rev = match locked {
                     Some(rev) => {
                         if !git::has_commit(&db.path, &rev) {
@@ -196,15 +135,20 @@ pub fn resolve(project: &Project, update: &Update, policy: Policy) -> Result<Res
                             .with_context(|| format!("git dependency `{name}`"))?
                     }
                 };
-                let root = git::checkout(home, &name, &url, &db.path, &rev)?;
+                let root = normalize(&git::checkout(home, name, &url, &db.path, &rev)?)?;
                 new_lock.packages.push(LockedPackage { name: name.clone(), source, rev: rev.clone() });
-                let repo = root.clone();
-                (Source::Git { url, rev }, root, Some(repo))
+                (Source::Git { url, rev }, root)
             }
         };
 
-        let tex_dir = visit_package(&name, &root, &mut queue, dep_repo_root)?;
-        deps.push(ResolvedDep { name, source, root: Some(root), tex_dir: Some(tex_dir), required_by });
+        let missing = unlisted_dependencies(&root, &project.manifest.dependencies);
+        if !missing.is_empty() {
+            shell::warn(format!(
+                "`{name}` lists dependencies of its own that quire does not follow; add them to your quire.toml: {}",
+                missing.join(", ")
+            ));
+        }
+        deps.push(ResolvedDep { name: name.clone(), source, root });
     }
 
     let current = fs::read_to_string(&lock_path).ok();
@@ -221,62 +165,20 @@ pub fn resolve(project: &Project, update: &Update, policy: Policy) -> Result<Res
         fs::write(&lock_path, wanted).with_context(|| format!("failed to write `{}`", lock_path.display()))?;
     }
     drop(cache_lock);
-    Ok(Resolution { own_tex_dir, deps })
+    Ok(Resolution { deps })
 }
 
-fn enqueue(
-    queue: &mut VecDeque<Pending>,
-    manifest: &Manifest,
-    base: &Path,
-    required_by: &str,
-    repo_root: Option<PathBuf>,
-) -> Result<()> {
-    for (name, raw) in &manifest.dependencies {
-        queue.push_back(Pending {
-            name: name.clone(),
-            spec: raw.to_spec(name)?,
-            base: base.to_path_buf(),
-            required_by: required_by.to_string(),
-            repo_root: repo_root.clone(),
-        });
-    }
-    Ok(())
-}
-
-/// Read a dependency's own `quire.toml` (if any), queue its dependencies and
-/// return the directory to expose to TeX.
-fn visit_package(
-    name: &str,
-    root: &Path,
-    queue: &mut VecDeque<Pending>,
-    repo_root: Option<PathBuf>,
-) -> Result<PathBuf> {
-    let manifest_path = root.join(MANIFEST_NAME);
-    if !manifest_path.is_file() {
-        // A plain directory or repository of .sty/.cls files.
-        return Ok(root.to_path_buf());
-    }
-    let manifest = Manifest::load(&manifest_path)?;
-    let Some(pkg) = &manifest.package else {
-        bail!(
-            "dependency `{name}` at `{}` is a document, not a package (its quire.toml has no [package] section)",
-            root.display()
-        );
-    };
-    if pkg.name != name {
-        bail!(
-            "dependency `{name}` at `{}` is actually package `{}`\nhelp: rename the dependency to `{}` in quire.toml",
-            root.display(),
-            pkg.name,
-            pkg.name
-        );
-    }
-    enqueue(queue, &manifest, root, name, repo_root)?;
-    let tex_dir = normalize(&root.join(&pkg.tex_dir)).with_context(|| format!("`tex-dir` of package `{name}`"))?;
-    if !tex_dir.starts_with(normalize(root)?) {
-        bail!("`tex-dir` of package `{name}` (`{}`) must be inside the package", tex_path(&pkg.tex_dir));
-    }
-    Ok(tex_dir)
+/// Path and git dependencies that the `quire.toml` of the dependency in `root`
+/// asks for (older versions followed them) and the project does not list.
+fn unlisted_dependencies(root: &Path, listed: &BTreeMap<String, RawDependency>) -> Vec<String> {
+    let Ok(text) = fs::read_to_string(root.join(MANIFEST_NAME)) else { return Vec::new() };
+    let Ok(manifest) = toml::from_str::<toml::Table>(&text) else { return Vec::new() };
+    let Some(theirs) = manifest.get("dependencies").and_then(|d| d.as_table()) else { return Vec::new() };
+    theirs
+        .iter()
+        .filter(|(name, dep)| (dep.get("path").is_some() || dep.get("git").is_some()) && !listed.contains_key(*name))
+        .map(|(name, _)| format!("`{name}`"))
+        .collect()
 }
 
 /// A full SHA-1 or SHA-256 commit hash.
@@ -284,22 +186,10 @@ fn is_commit_hash(rev: &str) -> bool {
     matches!(rev.len(), 40 | 64) && rev.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn source_id(spec: &DepSpec, base: &Path) -> String {
-    match spec {
-        DepSpec::TexLive { .. } => "the TeX distribution".to_string(),
-        DepSpec::Path { path } => {
-            let joined = base.join(path);
-            let shown = normalize(&joined).unwrap_or(joined);
-            format!("path+{}", tex_path(&shown))
-        }
-        DepSpec::Git { url, reference } => format!("git+{url}{}", reference.query()),
-    }
-}
-
 impl Resolution {
     /// Directories TeX should search, in priority order.
     pub fn search_dirs(&self) -> Vec<PathBuf> {
-        self.own_tex_dir.iter().chain(self.deps.iter().filter_map(|d| d.tex_dir.as_ref())).cloned().collect()
+        self.deps.iter().map(|d| d.root.clone()).collect()
     }
 
     /// Environment variables pointing TeX, BibTeX and Biber at the dependencies.
@@ -347,6 +237,19 @@ mod tests {
         assert!(is_commit_hash(&"0".repeat(64)));
         assert!(!is_commit_hash("main"));
         assert!(!is_commit_hash(&format!("../{}", "a".repeat(37))));
+    }
+
+    #[test]
+    fn finds_dependencies_of_dependencies_that_are_not_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        let listed = BTreeMap::from([("base".to_string(), RawDependency::Version("*".into()))]);
+        assert!(unlisted_dependencies(dir.path(), &listed).is_empty());
+        fs::write(
+            dir.path().join(MANIFEST_NAME),
+            "[package]\nname = \"x\"\n[dependencies]\nsiunitx = \"*\"\nbase = { path = \"b\" }\nother = { git = \"g\" }\n",
+        )
+        .unwrap();
+        assert_eq!(unlisted_dependencies(dir.path(), &listed), ["`other`"]);
     }
 
     #[test]

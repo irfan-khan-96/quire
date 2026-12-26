@@ -14,7 +14,7 @@ use crate::filelock;
 use crate::manifest::{Document, Engine, Profile};
 use crate::preamble;
 use crate::project::{Project, tex_path};
-use crate::resolve::{Resolution, Source};
+use crate::resolve::Resolution;
 use crate::shell;
 
 pub struct BuildRequest {
@@ -25,9 +25,7 @@ pub struct BuildRequest {
 
 /// Build the project's document.
 pub fn build(project: &Project, resolution: &Resolution, req: &BuildRequest) -> Result<BuildOutput> {
-    let doc = project.manifest.document.as_ref().ok_or_else(|| {
-        anyhow!("`{}` is a package without a [document] section, so there is nothing to build", project.manifest.name())
-    })?;
+    let doc = &project.manifest.document;
     let profile = project.manifest.profile(&req.profile)?;
 
     let Layout { main, tex_dir, main_rel: main_file } = layout(project, doc)?;
@@ -36,8 +34,6 @@ pub fn build(project: &Project, resolution: &Resolution, req: &BuildRequest) -> 
     let out_dir = project.target_dir().join(&profile.name);
     // Two builds of the same profile would overwrite each other's aux files.
     let _lock = filelock::acquire(&out_dir.join(".quire-lock"), "build directory")?;
-
-    check_distribution_deps(resolution);
 
     let source = fs::read_to_string(&main).with_context(|| format!("failed to read `{}`", main.display()))?;
     let driver = out_dir.join("quire-driver.tex");
@@ -389,36 +385,6 @@ fn summarize_warnings(project: &Project, log: &str, count: usize, log_path: &Pat
     }
     if count > 0 && !verbose {
         shell::warn(format!("{count} TeX warning(s); see {}", project.display(log_path)));
-    }
-}
-
-/// Warn about distribution packages (e.g. `siunitx = "*"`) that kpsewhich cannot find.
-fn check_distribution_deps(resolution: &Resolution) {
-    let names: Vec<&str> = resolution
-        .deps
-        .iter()
-        .filter(|d| matches!(d.source, Source::TexLive { .. }))
-        .map(|d| d.name.as_str())
-        .collect();
-    if names.is_empty() {
-        return;
-    }
-    let mut cmd = Command::new("kpsewhich");
-    for name in &names {
-        cmd.arg(format!("{name}.sty")).arg(format!("{name}.cls"));
-    }
-    let Ok(out) = cmd.output() else { return };
-    let found = String::from_utf8_lossy(&out.stdout).replace('\\', "/");
-    for name in names {
-        let present = found.lines().any(|l| {
-            let file = l.rsplit('/').next().unwrap_or(l);
-            file == format!("{name}.sty") || file == format!("{name}.cls")
-        });
-        if !present {
-            shell::warn(format!(
-                "`{name}` was not found in your TeX distribution; the build may fail or trigger an on-demand install"
-            ));
-        }
     }
 }
 

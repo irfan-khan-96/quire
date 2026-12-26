@@ -34,6 +34,9 @@ impl Project {
         for key in manifest.unused.keys() {
             shell::warn(format!("unused manifest key `{key}` in {MANIFEST_NAME}"));
         }
+        for warning in &manifest.ignored {
+            shell::warn(warning);
+        }
         // The full path: on Windows the current directory can be a short
         // (8.3) name like `C:\Users\RUNNER~1\...`, and latexmk refuses any
         // file name containing `~`.

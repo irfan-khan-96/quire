@@ -6,7 +6,7 @@ unnoticed.
 
 ## `[document]`
 
-A buildable document. A manifest needs `[document]`, `[package]`, or both.
+The document to build. Required.
 
 | Key | Default | |
 |---|---|---|
@@ -14,7 +14,6 @@ A buildable document. A manifest needs `[document]`, `[package]`, or both.
 | `main` | `"src/main.tex"` | The main `.tex` file, relative to `quire.toml`. `quire new` sets it to `src/<name>.tex`. |
 | `root` | the main file's folder | The folder TeX runs in, relative to `quire.toml`. Paths in `\input`, `\includegraphics` and `\bibliography` are relative to it. Must contain `main`. |
 | `engine` | `"pdflatex"` | `"pdflatex"`, `"xelatex"` or `"lualatex"`. |
-| `texlive` | | TeX Live release to target. Recorded, but not enforced yet. |
 
 By default TeX runs in the main file's folder, so a main file in `src/` uses
 paths like `\input{chapters/intro}` for `src/chapters/intro.tex`. Some
@@ -33,23 +32,10 @@ bundle and adds a `00README.json` that names it as the top-level file.
 `quire init` sets `root = "."` when it adopts a main file in a subfolder from
 arXiv's `00README.json`.
 
-## `[package]`
-
-A reusable package that other projects can depend on.
-
-| Key | Default | |
-|---|---|---|
-| `name` | required | Must match the name dependents use. |
-| `version` | required | E.g. `"0.1.0"`. |
-| `description` | | |
-| `tex-dir` | `"."` | Folder added to dependents' search path. |
-
 ## `[dependencies]`
 
 ```toml
 [dependencies]
-name = "*"                                         # TeX distribution package
-name = { version = ">=3.3" }                       # the same, as a table
 name = { path = "../folder" }                      # local folder
 name = { git = "https://…" }                       # default branch
 name = { git = "https://…", tag = "v1.0" }         # or branch = "…", or rev = "<commit>"
@@ -93,3 +79,13 @@ Settings for `quire pack`. See [Submitting to arXiv](../arxiv.md).
 | `strip-comments` | `true` | Remove comments from your `.tex` files. |
 | `include` | `[]` | Extra files or folders to ship, relative to the project root. |
 | `texlive` | `2025` | arXiv's TeX Live year to target, `2025` or `2023`. The bundle is checked against it and `00README.json` names it. |
+
+## Changed in 0.2
+
+- `name = "*"` in `[dependencies]` and `texlive` in `[document]` never had an
+  effect. quire ignores them with a warning; you can delete them.
+- `[package]` is an error. Any folder of style files works as a dependency
+  without it. A project whose own document used `tex-dir = "tex"` gets the same
+  result with `styles = { path = "tex" }` in `[dependencies]`.
+- The dependencies of a dependency are no longer followed. quire names the ones
+  to add to your own `quire.toml`.
