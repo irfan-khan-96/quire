@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: irfan-khan-96/quire@v0.1.6
+      - uses: irfan-khan-96/quire@v0.2.0
         with:
           command: pack
           artifact-name: arxiv-bundle
@@ -35,7 +35,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: irfan-khan-96/quire@v0.1.6
+      - uses: irfan-khan-96/quire@v0.2.0
 ```
 
 The PDF appears under the run's **Artifacts** as `quire-output`.
@@ -74,7 +74,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: quire
-        uses: irfan-khan-96/quire@v0.1.6
+        uses: irfan-khan-96/quire@v0.2.0
         with:
           args: --release
       - run: gh release create "$GITHUB_REF_NAME" ${{ steps.quire.outputs.path }}
