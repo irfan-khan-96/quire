@@ -1,42 +1,51 @@
 # Introduction
 
-quire is a build tool and package manager for LaTeX, modelled on Rust's Cargo.
+quire tells you whether your LaTeX paper compiles on arXiv before you submit
+it.
 
-A LaTeX project usually doesn't record which packages it needs, where they come
-from, or how to build it. That knowledge lives in someone's head, in a Makefile,
-or in an editor setting. quire puts it in one file, `quire.toml`, and gives you
-one command for the whole workflow:
+arXiv compiles your source itself, on its own computers. A paper that builds
+for you can still fail there:
+
+| What goes wrong | What quire does |
+|---|---|
+| A figure or `\input` file is missing from the upload. | Packs every file TeX read while building the paper. |
+| A style file exists only on your computer. | Compiles the bundle where only its own files and TeX Live exist. |
+| arXiv's TeX Live is older or newer than yours. | Compiles the bundle in the TeX Live release arXiv uses. |
+| The `.bbl` came from a biblatex arXiv can't read. | Checks the file's format before packing. |
+| Comments meant for your co-authors become public. | Removes them from the packed source. |
+
+One command does all of it:
 
 ```console
-$ quire new thesis
-     Created document `thesis` in `thesis`
-$ cd thesis
-$ quire add lab-macros --git https://github.com/mylab/lab-macros --tag v1.2
-      Adding `lab-macros` (git https://github.com/mylab/lab-macros, tag v1.2)
-     Cloning https://github.com/mylab/lab-macros
-$ quire build
-   Compiling thesis (pdflatex, profile `dev`)
-     Caching preamble of `thesis`
-    Finished `dev` profile in 4.12s → target/dev/thesis.pdf
+$ quire pack
+   Compiling paper (pdflatex, profile `release`)
+    Finished `release` profile in 9.17s → target/release/paper.pdf
+   Verifying the bundle compiles with arXiv's TeX Live 2025 (texlive/texlive:TL2025-historic)
+      Packed 6 files (412.0 KB) → target/arxiv/paper-arxiv.zip
 ```
 
-What you get:
+quire also builds the paper while you write it, with fast rebuilds and errors
+that name the file and line. It runs on top of your TeX Live or MiKTeX; it does
+not replace it.
 
-- **One manifest and a lockfile.** Dependencies on local folders and git
-  repositories are resolved, including their own dependencies, and pinned to an
-  exact commit in `quire.lock`. Everyone builds against the same macros.
-- **Fast rebuilds.** The preamble is compiled once and reused, so rebuilding
-  after an edit is often twice as fast as plain latexmk.
-- **Clear errors.** quire reads the TeX log and shows each error with its file,
-  line and source context, not the whole log.
-- **arXiv submissions in one command.** `quire pack` produces a bundle that is
-  checked to compile on its own, with the bibliography included and comments
-  removed.
-- **Ready for CI and editors.** `--locked` builds, JSON output and a GitHub Action.
+## How well it works
 
-quire runs on top of your existing TeX Live or MiKTeX installation; it does not
-replace it.
+Every night, quire builds and packs a fixed set of 253 arXiv papers from many
+fields, inside the TeX Live 2025 image. Plain latexmk can build 206 of them
+there, and quire currently packs all 206. The other 47 have no TeX source, or
+don't build with plain latexmk either.
 
-This book is organised in three parts: a **user guide** that walks through the
-features, **migration guides** for latexmk and Overleaf users, and a
-**reference** for every setting and command.
+That measures quire against arXiv's TeX Live release, not against arXiv itself.
+[What the check can't catch](arxiv.md#what-the-check-cant-catch) lists the
+differences.
+
+## Where to go next
+
+- [Install quire](installation.md), then follow
+  [Getting started](getting-started.md) with a paper you already have.
+- [Submitting to arXiv](arxiv.md) explains the check and what to do when it
+  fails.
+- Coming from [latexmk](migrating-latexmk.md) or
+  [Overleaf](migrating-overleaf.md)? Those pages cover what changes.
+
+quire is an independent project, not affiliated with arXiv.

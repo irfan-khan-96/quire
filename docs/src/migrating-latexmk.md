@@ -1,7 +1,8 @@
-# Migrating from latexmk
+# Coming from latexmk
 
-quire runs latexmk for you. It adds dependency management, profiles, the
-preamble cache, clearer errors and arXiv packing.
+quire runs latexmk for you, so your paper builds the same way. What it adds is
+[`quire pack`](arxiv.md), which checks that the paper compiles on arXiv, along
+with faster rebuilds and clearer errors.
 
 ## Step by step
 
@@ -12,15 +13,17 @@ preamble cache, clearer errors and arXiv packing.
 
    ```toml
    [document]
-   engine = "lualatex"   # what $pdf_mode = 4 or -lualatex meant in latexmk
+   engine = "xelatex"   # what $pdf_mode = 5 or -xelatex meant in latexmk
    ```
 
 3. Move shared `.sty`, `.cls` and `.bib` files out of `TEXINPUTS` or `~/texmf`
-   and into [dependencies](dependencies.md), so the project builds on any
-   machine.
+   and into [`[dependencies]`](dependencies.md). arXiv has neither, so this is
+   what gets them into your submission.
 4. Replace `latexmk -pdf main.tex` with `quire build`, and `latexmk -pvc` with
    `quire watch`.
-5. Add `target/` to `.gitignore`.
+5. Run `quire pack` when you're ready to submit.
+
+`quire init` adds `target/`, where all output goes, to your `.gitignore`.
 
 ## latexmkrc settings
 
@@ -33,7 +36,7 @@ preamble cache, clearer errors and arXiv packing.
 | `-shell-escape` | `shell-escape = true` in `[build]` or a profile |
 | `-synctex=1` | On in `dev`, off in `release`; `synctex = …` in a profile |
 | Any other option | `latexmk-args = ["…"]` in `[build]` or a profile |
-| `$ENV{TEXINPUTS}` | Path or git [dependencies](dependencies.md) |
+| `$ENV{TEXINPUTS}` | [`[dependencies]`](dependencies.md) |
 
 latexmk runs in the main file's folder, so a `latexmkrc` there is still read
 and custom rules (for example for `glossaries` or `makeindex`) keep working. If

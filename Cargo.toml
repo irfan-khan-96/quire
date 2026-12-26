@@ -4,12 +4,12 @@ name = "quire-tex"
 version = "0.1.6"
 edition = "2024"
 rust-version = "1.89"
-description = "A Cargo-like build tool and package manager for LaTeX"
+description = "Check that your LaTeX paper compiles on arXiv before you submit it"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/irfan-khan-96/quire"
 homepage = "https://irfan-khan-96.github.io/quire/"
 readme = "README.md"
-keywords = ["latex", "tex", "build-tool", "package-manager", "arxiv"]
+keywords = ["latex", "tex", "arxiv", "paper", "build-tool"]
 categories = ["command-line-utilities", "development-tools::build-utils"]
 include = ["/src", "/tests", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE", "/Cargo.lock"]
 

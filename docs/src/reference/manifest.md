@@ -41,7 +41,7 @@ name = { git = "https://…" }                       # default branch
 name = { git = "https://…", tag = "v1.0" }         # or branch = "…", or rev = "<commit>"
 ```
 
-See [Dependencies](../dependencies.md).
+See [Shared style files](../dependencies.md).
 
 ## `[build]`
 

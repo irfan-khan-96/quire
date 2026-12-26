@@ -1,6 +1,6 @@
 [book]
 title = "The quire Book"
-description = "A Cargo-like build tool and package manager for LaTeX"
+description = "Check that your LaTeX paper compiles on arXiv before you submit it"
 language = "en"
 src = "src"
 

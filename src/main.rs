@@ -1,4 +1,4 @@
-//! quire: a Cargo-like build tool and package manager for LaTeX.
+//! quire: builds LaTeX papers and checks that they compile on arXiv.
 
 mod compile;
 mod diagnostics;
@@ -29,7 +29,7 @@ use project::Project;
 use resolve::{Policy, Update};
 
 #[derive(Parser)]
-#[command(name = "quire", version, about = "A Cargo-like build tool and package manager for LaTeX")]
+#[command(name = "quire", version, about = "Check that your LaTeX paper compiles on arXiv before you submit it")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -78,7 +78,7 @@ enum Command {
         #[command(flatten)]
         build: BuildArgs,
     },
-    /// Bundle the sources for submission, checked to compile on their own
+    /// Bundle the paper for arXiv and check that it compiles there
     Pack {
         /// Where the bundle is going
         #[arg(long, default_value = "arxiv")]
