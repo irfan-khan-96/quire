@@ -8,16 +8,16 @@ mdbook serve docs          # the book, at http://localhost:3000
 python bench/bench.py      # benchmark against latexmk
 ```
 
-The end-to-end tests in `tests/` skip the cases that need git, latexmk or an
-engine when those tools aren't installed. In CI, `QUIRE_REQUIRE_TEX=1` and
-`QUIRE_REQUIRE_ENGINES=xelatex,lualatex` make those tests fail instead of
+The end-to-end tests in `tests/` skip the cases that need git, latexmk, an
+engine or Biber when those tools aren't installed. In CI, `QUIRE_REQUIRE_TEX=1` and
+`QUIRE_REQUIRE_TOOLS=xelatex,lualatex,biber` make those tests fail instead of
 skipping.
 
 CI (`.github/workflows/ci.yml`) runs `cargo fmt --check` and
 `clippy -D warnings`, then the tests on:
 
-- Linux with TeX Live and all three engines
-- Windows with MiKTeX
+- Linux with TeX Live, all three engines and Biber
+- Windows with MiKTeX, all three engines and Biber
 - macOS and Windows without TeX
 
 The [arXiv corpus test](corpus/README.md) builds about 200 real papers every

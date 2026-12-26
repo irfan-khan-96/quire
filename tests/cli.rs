@@ -33,15 +33,16 @@ fn has(tool: &str) -> bool {
     found
 }
 
-/// Whether `engine` (e.g. `xelatex`) can be used. In CI, `QUIRE_REQUIRE_ENGINES`
-/// lists the engines that are installed, so their tests must run, not skip.
-fn has_engine(engine: &str) -> bool {
-    let found = has("latexmk") && Command::new(engine).arg("--version").output().is_ok();
+/// Whether latexmk and `tool` (an engine such as `xelatex`, or `biber`) can
+/// be used. In CI, `QUIRE_REQUIRE_TOOLS` lists the tools that are installed,
+/// so their tests must run, not skip.
+fn has_tex_tool(tool: &str) -> bool {
+    let found = has("latexmk") && Command::new(tool).arg("--version").output().is_ok();
     if !found {
-        let required = std::env::var("QUIRE_REQUIRE_ENGINES").unwrap_or_default();
+        let required = std::env::var("QUIRE_REQUIRE_TOOLS").unwrap_or_default();
         assert!(
-            !required.split(',').any(|e| e.trim() == engine),
-            "QUIRE_REQUIRE_ENGINES lists {engine}, but it or latexmk is missing"
+            !required.split(',').any(|t| t.trim() == tool),
+            "QUIRE_REQUIRE_TOOLS lists {tool}, but it or latexmk is missing"
         );
     }
     found
@@ -553,7 +554,7 @@ fn init_compiles_from_the_top_folder_when_the_arxiv_readme_says_so() {
 /// A new document for `engine` builds, and its arXiv bundle compiles on its own
 /// and names the engine in 00README.json.
 fn builds_and_packs_with(engine: &str) {
-    if !has_engine(engine) {
+    if !has_tex_tool(engine) {
         return;
     }
     let tmp = TempDir::new().unwrap();
@@ -584,4 +585,130 @@ fn builds_and_packs_with_xelatex() {
 #[test]
 fn builds_and_packs_with_lualatex() {
     builds_and_packs_with("lualatex");
+}
+
+#[test]
+fn builds_and_packs_a_biblatex_bibliography_with_biber() {
+    if !has_tex_tool("biber") {
+        return;
+    }
+    let tmp = TempDir::new().unwrap();
+    ok(&quire(tmp.path(), tmp.path(), &["new", "paper", "--vcs", "none"]));
+    let doc = tmp.path().join("paper");
+    fs::write(
+        doc.join("src/paper.tex"),
+        r"\documentclass{article}
+\usepackage[backend=biber]{biblatex}
+\addbibresource{refs.bib}
+\begin{document}
+As shown by \textcite{knuth}.
+\printbibliography
+\end{document}
+",
+    )
+    .unwrap();
+    fs::write(doc.join("src/refs.bib"), "@book{knuth, author={Donald Knuth}, title={The TeXbook}, year={1984}}\n")
+        .unwrap();
+
+    // latexmk runs Biber and reruns TeX until the citation resolves.
+    let built = ok(&quire(&doc, tmp.path(), &["build"]));
+    assert!(!built.contains("undefined citations"), "{built}");
+    let bbl = fs::read_to_string(doc.join("target/dev/paper.bbl")).unwrap();
+    assert!(bbl.contains("TeXbook"), "{bbl}");
+
+    // arXiv doesn't run Biber, so the bundle carries the .bbl, with a warning
+    // that arXiv needs a matching biblatex version.
+    let packed = ok(&quire(&doc, tmp.path(), &["pack", "--no-verify"]));
+    assert!(packed.contains("biblatex/Biber"), "{packed}");
+    let entries = zip_entries(&doc.join("target/arxiv/paper-arxiv.zip"));
+    assert!(entries["paper.bbl"].contains("TeXbook"));
+}
+
+/// Runs `quire watch` in `dir` with its output in `log`, and stops it when dropped.
+struct Watch {
+    child: std::process::Child,
+    log: std::path::PathBuf,
+}
+
+impl Watch {
+    fn start(dir: &Path, home: &Path) -> Watch {
+        let log = home.join("watch.log");
+        let child = Command::new(env!("CARGO_BIN_EXE_quire"))
+            .current_dir(dir)
+            .env("QUIRE_HOME", home)
+            .arg("watch")
+            .stdout(std::process::Stdio::null())
+            .stderr(fs::File::create(&log).unwrap())
+            .spawn()
+            .expect("run quire watch");
+        Watch { child, log }
+    }
+
+    fn output(&self) -> String {
+        fs::read_to_string(&self.log).unwrap_or_default()
+    }
+
+    /// How many builds have finished, counting failed ones.
+    fn builds(&self) -> usize {
+        self.output().matches("Watching").count()
+    }
+
+    /// Wait until `n` builds have finished.
+    fn wait_for_builds(&self, n: usize) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(180);
+        while self.builds() < n {
+            assert!(std::time::Instant::now() < deadline, "waited for build {n}; output so far:\n{}", self.output());
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn watch_rebuilds_on_changes_and_only_then() {
+    if !has("latexmk") {
+        return;
+    }
+    let tmp = TempDir::new().unwrap();
+    ok(&quire(tmp.path(), tmp.path(), &["new", "paper", "--vcs", "none"]));
+    let doc = tmp.path().join("paper");
+    let main = doc.join("src/paper.tex");
+    let pdf = doc.join("target/dev/paper.pdf");
+
+    let mut watch = Watch::start(&doc, tmp.path());
+    watch.wait_for_builds(1);
+    assert!(pdf.is_file(), "{}", watch.output());
+    let first = fs::metadata(&pdf).unwrap().modified().unwrap();
+
+    // The files a build writes, in target/ and next to the sources, must not
+    // start another build.
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    assert_eq!(watch.builds(), 1, "rebuilt without a change:\n{}", watch.output());
+
+    // Neither do changes to build output or the lockfile.
+    fs::write(doc.join("target/dev/scratch.txt"), "x").unwrap();
+    fs::write(doc.join("quire.lock"), "version = 1\n").unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    assert_eq!(watch.builds(), 1, "rebuilt for an ignored file:\n{}", watch.output());
+
+    // Editing the document rebuilds it, once.
+    let source = fs::read_to_string(&main).unwrap();
+    fs::write(&main, source.replace("\\section{Introduction}", "\\section{Changed}")).unwrap();
+    watch.wait_for_builds(2);
+    assert!(watch.output().contains("Changed"), "{}", watch.output());
+    assert!(fs::metadata(&pdf).unwrap().modified().unwrap() > first, "PDF not rewritten:\n{}", watch.output());
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    assert_eq!(watch.builds(), 2, "rebuilt more than once for one change:\n{}", watch.output());
+
+    // A broken document reports its error and keeps watching.
+    fs::write(&main, source.replace("\\section{Introduction}", "\\nosuchmacro")).unwrap();
+    watch.wait_for_builds(3);
+    assert!(watch.output().contains("Undefined control sequence"), "{}", watch.output());
+    assert!(watch.child.try_wait().unwrap().is_none(), "watch stopped after a failed build");
 }
