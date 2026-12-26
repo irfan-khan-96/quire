@@ -409,20 +409,20 @@ fn pack_produces_a_self_contained_reproducible_bundle() {
     }
     let tmp = TempDir::new().unwrap();
     let doc = arxiv_project(tmp.path());
-    ok(&quire(&doc, tmp.path(), &["pack"]));
+    ok(&quire(&doc, tmp.path(), &["pack", "--verify", "local"]));
     let zip_path = doc.join("target/arxiv/paper-arxiv.zip");
     let first = fs::read(&zip_path).unwrap();
 
     let entries = zip_entries(&zip_path);
     let names: Vec<&str> = entries.keys().map(String::as_str).collect();
-    assert_eq!(names, vec!["chapters/intro.tex", "macros.sty", "paper.bbl", "paper.tex"]);
+    assert_eq!(names, vec!["00README.json", "chapters/intro.tex", "macros.sty", "paper.bbl", "paper.tex"]);
     assert!(entries["paper.tex"].starts_with("\\pdfoutput=1\n"));
     assert!(entries["paper.tex"].contains(r"\def\QuireProfile{release}"));
     assert!(!entries["chapters/intro.tex"].contains("SECRET"));
     assert!(entries["chapters/intro.tex"].contains(r"100\% done. %"));
     assert!(entries["paper.bbl"].contains("TeXbook"));
 
-    ok(&quire(&doc, tmp.path(), &["pack"]));
+    ok(&quire(&doc, tmp.path(), &["pack", "--verify", "local"]));
     assert_eq!(fs::read(&zip_path).unwrap(), first, "packing twice gave different bytes");
 }
 
@@ -435,7 +435,7 @@ fn pack_can_flatten_inputs() {
     let doc = arxiv_project(tmp.path());
     let manifest = fs::read_to_string(doc.join("quire.toml")).unwrap();
     fs::write(doc.join("quire.toml"), format!("{manifest}\n[target.arxiv]\nflatten = true\n")).unwrap();
-    ok(&quire(&doc, tmp.path(), &["pack"]));
+    ok(&quire(&doc, tmp.path(), &["pack", "--verify", "local"]));
     let entries = zip_entries(&doc.join("target/arxiv/paper-arxiv.zip"));
     assert!(!entries.contains_key("chapters/intro.tex"));
     assert!(entries["paper.tex"].contains("Intro text"));
@@ -461,7 +461,7 @@ fn pack_rejects_files_arxiv_would_not_have() {
     )
     .unwrap();
     ok(&quire(&doc, tmp.path(), &["build"]));
-    let out = quire(&doc, tmp.path(), &["pack"]);
+    let out = quire(&doc, tmp.path(), &["pack", "--verify", "local"]);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("outside.tex"), "{}", String::from_utf8_lossy(&out.stderr));
 }
@@ -473,7 +473,7 @@ fn pack_refuses_shell_escape() {
     let doc = tmp.path().join("paper");
     let manifest = fs::read_to_string(doc.join("quire.toml")).unwrap();
     fs::write(doc.join("quire.toml"), format!("{manifest}\n[build]\nshell-escape = true\n")).unwrap();
-    let out = quire(&doc, tmp.path(), &["pack"]);
+    let out = quire(&doc, tmp.path(), &["pack", "--verify", "local"]);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("shell-escape"));
 }
@@ -525,7 +525,7 @@ fn builds_and_packs_a_main_file_in_a_subfolder() {
 
     // Packing builds the release profile, then compiles the bundle on its own
     // from its top folder, as arXiv does.
-    ok(&quire(&doc, tmp.path(), &["pack"]));
+    ok(&quire(&doc, tmp.path(), &["pack", "--verify", "local"]));
     let entries = zip_entries(&doc.join("target/arxiv/paper-arxiv.zip"));
     let names: Vec<&str> = entries.keys().map(String::as_str).collect();
     assert_eq!(names, vec!["00README.json", "EJ/paper.tex", "EJ/sections/intro.tex", "figs/dot.png", "paper.bbl"]);
@@ -568,11 +568,18 @@ fn builds_and_packs_with(engine: &str) {
     assert!(doc.join("target/dev/paper.pdf").is_file(), "{text}");
     assert!(!doc.join("target/dev/preamble").exists(), "the preamble cache is for pdflatex only");
 
-    let packed = ok(&quire(&doc, tmp.path(), &["pack"]));
-    assert!(packed.contains(&format!("support for {engine}")), "{packed}");
+    // arXiv has no lualatex, so packing refuses it.
+    if engine == "lualatex" {
+        let out = quire(&doc, tmp.path(), &["pack", "--verify", "local"]);
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("arXiv does not compile with lualatex"));
+        return;
+    }
+    ok(&quire(&doc, tmp.path(), &["pack", "--verify", "local"]));
     let entries = zip_entries(&doc.join("target/arxiv/paper-arxiv.zip"));
     let readme: serde_json::Value = serde_json::from_str(&entries["00README.json"]).unwrap();
     assert_eq!(readme["process"]["compiler"], engine);
+    assert_eq!(readme["texlive_version"], 2025);
     assert_eq!(readme["sources"][0]["filename"], "paper.tex");
     assert!(!entries["paper.tex"].starts_with("\\pdfoutput"), "\\pdfoutput is for pdflatex only");
 }
@@ -616,12 +623,64 @@ As shown by \textcite{knuth}.
     let bbl = fs::read_to_string(doc.join("target/dev/paper.bbl")).unwrap();
     assert!(bbl.contains("TeXbook"), "{bbl}");
 
-    // arXiv doesn't run Biber, so the bundle carries the .bbl, with a warning
-    // that arXiv needs a matching biblatex version.
-    let packed = ok(&quire(&doc, tmp.path(), &["pack", "--no-verify"]));
-    assert!(packed.contains("biblatex/Biber"), "{packed}");
+    // arXiv uses the shipped .bbl as it is, so its biblatex format must be the
+    // one arXiv's TeX Live reads: 3.3 for 2025, 3.2 for 2023. Pack for the
+    // year this biblatex matches, then check the other year is refused.
+    let (matching, other) = if bbl.contains("bbl format version 3.2") { (2023, 2025) } else { (2025, 2023) };
+    let manifest = fs::read_to_string(doc.join("quire.toml")).unwrap();
+    fs::write(doc.join("quire.toml"), format!("{manifest}\n[target.arxiv]\ntexlive = {matching}\n")).unwrap();
+    ok(&quire(&doc, tmp.path(), &["pack", "--no-verify"]));
     let entries = zip_entries(&doc.join("target/arxiv/paper-arxiv.zip"));
     assert!(entries["paper.bbl"].contains("TeXbook"));
+
+    fs::write(doc.join("quire.toml"), format!("{manifest}\n[target.arxiv]\ntexlive = {other}\n")).unwrap();
+    let out = quire(&doc, tmp.path(), &["pack", "--no-verify"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains(&format!("arXiv's TeX Live {other} reads format")));
+}
+
+/// Packs the example paper and verifies it in arXiv's TeX Live image. Pulls a
+/// 2.5 GB image, so it only runs when `QUIRE_TEST_ARXIV_CONTAINER` is set.
+#[test]
+fn verifies_in_arxivs_texlive() {
+    if std::env::var("QUIRE_TEST_ARXIV_CONTAINER").unwrap_or_default().is_empty() {
+        eprintln!("skipping: set QUIRE_TEST_ARXIV_CONTAINER=1 to verify in arXiv's TeX Live image");
+        return;
+    }
+    assert!(has("latexmk"), "the arXiv container test needs latexmk to build the paper first");
+    let tmp = TempDir::new().unwrap();
+    let doc = arxiv_project(tmp.path());
+    let packed = ok(&quire(&doc, tmp.path(), &["pack", "--verify", "arxiv"]));
+    assert!(packed.contains("compiles with arXiv's TeX Live 2025"), "{packed}");
+    let entries = zip_entries(&doc.join("target/arxiv/paper-arxiv.zip"));
+    let readme: serde_json::Value = serde_json::from_str(&entries["00README.json"]).unwrap();
+    assert_eq!(readme["texlive_version"], 2025);
+
+    // A style file only this computer has, in the personal TeX folder, is not
+    // packed, so arXiv's TeX Live can't find it.
+    let texmf = tmp.path().join("texmf");
+    fs::create_dir_all(texmf.join("tex/latex/onlyhere")).unwrap();
+    fs::write(
+        texmf.join("tex/latex/onlyhere/onlyhere.sty"),
+        "\\ProvidesPackage{onlyhere}\n\\newcommand\\onlyhere{Here.}\n",
+    )
+    .unwrap();
+    let main = fs::read_to_string(doc.join("src/paper.tex")).unwrap();
+    let main = main.replace("\\begin{document}", "\\usepackage{onlyhere}\n\\begin{document}\n\\onlyhere");
+    fs::write(doc.join("src/paper.tex"), main).unwrap();
+    let pack = |verify: &str| {
+        Command::new(env!("CARGO_BIN_EXE_quire"))
+            .current_dir(&doc)
+            .env("QUIRE_HOME", tmp.path())
+            .env("TEXMFHOME", &texmf)
+            .args(["pack", "--verify", verify])
+            .output()
+            .unwrap()
+    };
+    let arxiv = pack("arxiv");
+    let stderr = String::from_utf8_lossy(&arxiv.stderr);
+    assert!(!arxiv.status.success(), "the arXiv check passed without onlyhere.sty:\n{stderr}");
+    assert!(stderr.contains("onlyhere.sty"), "{stderr}");
 }
 
 /// Runs `quire watch` in `dir` with its output in `log`, and stops it when dropped.

@@ -301,7 +301,11 @@ def _test_paper(paper, category, args):
     if code != 0:
         return {**result, "class": "quire", "stage": "rebuild", "reason": first_error(code, out, err)}
 
-    # Step 4: pack and verify the arXiv bundle.
+    # Step 4: pack and verify the arXiv bundle. arXiv has no lualatex, so a
+    # paper detected as lualatex was compiled there some other way, and quire
+    # rightly refuses to pack it.
+    if engine == "lualatex":
+        return {**result, "class": "skipped", "reason": "lualatex, which arXiv does not compile"}
     code, out, err, elapsed = run([quire, "pack"], src)
     result["pack_s"] = round(elapsed, 1)
     if code != 0:

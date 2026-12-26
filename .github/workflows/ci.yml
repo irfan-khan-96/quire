@@ -95,6 +95,26 @@ jobs:
           QUIRE_REQUIRE_TEX: ${{ (matrix.tex || matrix.miktex) && '1' || '' }}
           QUIRE_REQUIRE_TOOLS: ${{ (matrix.tex || matrix.miktex) && 'xelatex,lualatex,biber' || '' }}
 
+  arxiv:
+    name: Verify in arXiv's TeX Live
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install TeX Live
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends latexmk texlive-latex-base texlive-latex-extra
+      - name: Pull arXiv's TeX Live
+        run: docker pull texlive/texlive:TL2025-historic
+      # Packs a paper and compiles the bundle inside arXiv's TeX Live 2025.
+      - run: cargo test --locked --test cli verifies_in_arxivs_texlive
+        env:
+          QUIRE_TEST_ARXIV_CONTAINER: "1"
+
   action:
     name: GitHub Action on the example project
     runs-on: ubuntu-latest

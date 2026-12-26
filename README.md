@@ -25,7 +25,7 @@ $ quire build
 
 - **Dependencies:** use local folders and git repositories of `.sty`/`.cls` files, with exact revisions locked in `quire.lock`.
 - **Fast rebuilds:** the compiled preamble is cached, which makes rebuilds after an edit up to 2.4× faster than latexmk.
-- **arXiv in one command:** `quire pack` builds a zip of exactly the files TeX read and checks it compiles on its own. It works on 200 out of 200 real arXiv papers that latexmk can build.
+- **arXiv in one command:** `quire pack` builds a zip of exactly the files TeX read and checks it compiles in arXiv's own TeX Live (with Docker or Podman). In arXiv's TeX Live 2025, it works on all 206 real arXiv papers in the test corpus that latexmk can build.
 - **Profiles:** draft, print and release builds from the same sources.
 - **Readable errors:** each TeX error comes with its file, line and source line, or as JSON for editors and CI.
 - **Works with your TeX:** quire runs on top of TeX Live or MiKTeX, on Linux, macOS and Windows.

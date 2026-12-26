@@ -61,7 +61,8 @@ jobs:
     needs: [build, fetch]
     runs-on: ubuntu-latest
     # The full TeX Live, so failures are quire's or the paper's, not missing packages.
-    container: texlive/texlive:latest
+    # arXiv's default TeX Live, so a paper that passes here should pass there.
+    container: texlive/texlive:TL2025-historic
     timeout-minutes: 150
     strategy:
       fail-fast: false

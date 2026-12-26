@@ -86,8 +86,13 @@ enum Command {
         /// Build profile to pack (default: the target's `profile`, else release)
         #[arg(long)]
         profile: Option<String>,
-        /// Skip compiling the bundle in isolation
-        #[arg(long)]
+        /// Where to check that the bundle compiles on its own: `arxiv` (in
+        /// arXiv's TeX Live, with Docker or Podman), `local` (your TeX), `none`,
+        /// or `auto` (arxiv when Docker or Podman is available, else local)
+        #[arg(long, value_enum, default_value_t = pack::Verify::Auto)]
+        verify: pack::Verify,
+        /// Same as --verify none
+        #[arg(long, conflicts_with = "verify")]
         no_verify: bool,
         /// Show full latexmk output and every packed file
         #[arg(long, short = 'v')]
@@ -171,13 +176,13 @@ fn run(cli: Cli) -> Result<bool> {
             let project = Project::discover()?;
             watch::watch(&project.root, &build.request(), policy)?;
         }
-        Command::Pack { target, profile, no_verify, verbose } => {
+        Command::Pack { target, profile, verify, no_verify, verbose } => {
             let project = Project::discover()?;
             let resolution = resolve::resolve(&project, &Update::None, policy)?;
             let req = pack::PackRequest {
                 target,
                 profile,
-                verify: !no_verify,
+                verify: if no_verify { pack::Verify::None } else { verify },
                 verbose,
                 reporter: Reporter { format: MessageFormat::Human },
             };

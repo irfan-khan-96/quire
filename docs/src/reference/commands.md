@@ -8,7 +8,7 @@ Run `quire help <command>` for the full list of options.
 | `quire init` | Create a project in the current folder, adopting an existing main file. Same options as `new`. |
 | `quire build` (`b`) | Compile. `--profile <name>`, `--release`, `--open`, `-v`, `--message-format human\|json`. |
 | `quire watch` (`w`) | Rebuild when the project or a path dependency changes. Same options as `build`. |
-| `quire pack` | Make a submission bundle. `--target arxiv` (default), `--profile`, `--no-verify`, `-v`. |
+| `quire pack` | Make a submission bundle. `--target arxiv` (default), `--profile`, `--verify auto\|arxiv\|local\|none`, `--no-verify`, `-v`. |
 | `quire add <name>` | Add a dependency: `--path <dir>`, `--git <url> [--tag\|--branch\|--rev]`, or `--version` for a distribution package. |
 | `quire remove <name>` (`rm`) | Remove a dependency. |
 | `quire fetch` | Resolve and download dependencies, write `quire.lock`. |

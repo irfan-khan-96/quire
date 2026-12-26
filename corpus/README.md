@@ -29,7 +29,8 @@ The run fails when a paper lands in `quire` and is not listed in
 ## Running it
 
 The nightly [Corpus workflow](../.github/workflows/corpus.yml) runs the whole
-list in six shards against the full TeX Live image, and writes the summary to
+list in six shards in arXiv's default TeX Live (the TeX Live 2025 image), so a
+paper that passes here should pass on arXiv too, and writes the summary to
 the run page. It also runs on pull requests that change `corpus/`, and you can
 start it by hand from the Actions tab.
 
