@@ -85,7 +85,7 @@ jobs:
           Retry "updating the package database" { & "$bin\miktex.exe" --admin packages update-package-database }
           Retry "installing latexmk" { & "$bin\miktex.exe" --admin packages install latexmk }
           Retry "installing mylatexformat" { & "$bin\miktex.exe" --admin packages install mylatexformat }
-          Retry "installing biber" { & "$bin\miktex.exe" --admin packages install biber }
+          Retry "installing biber" { & "$bin\miktex.exe" --admin packages install biber-windows-x64 }
           & "$bin\initexmf.exe" --admin --update-fndb
           & "$bin\latexmk.exe" -v
       - run: cargo test --locked
