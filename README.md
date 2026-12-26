@@ -92,7 +92,7 @@ class-options = ["draft"]      # quire build --profile draft
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: irfan-khan-96/quire@v0.1.5   # installs TeX and quire, builds, uploads the PDF
+- uses: irfan-khan-96/quire@v0.1.6   # installs TeX and quire, builds, uploads the PDF
 ```
 
 ## Learn more
