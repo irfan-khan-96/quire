@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 REPO = "https://github.com/irfan-khan-96/quire"
-DESCRIPTION = "Cargo-like build tool and package manager for LaTeX"
+DESCRIPTION = "Check that your LaTeX paper compiles on arXiv before you submit it"
 HOMEPAGE = "https://irfan-khan-96.github.io/quire/"
 
 

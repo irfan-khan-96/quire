@@ -5,64 +5,30 @@ $ quire pack
    Compiling paper (pdflatex, profile `release`)
     Finished `release` profile in 9.17s → target/release/paper.pdf
    Verifying the bundle compiles with arXiv's TeX Live 2025 (texlive/texlive:TL2025-historic)
-      Packed 6 files (0.9 KB) → target/arxiv/paper-arxiv.zip
+      Packed 6 files (412.0 KB) → target/arxiv/paper-arxiv.zip
 ```
 
-Upload `target/arxiv/paper-arxiv.zip` to arXiv. The same folder holds the
-unpacked bundle, `target/arxiv/paper/`, if you want to look inside first.
+1. Run `quire pack`.
+2. Upload `target/arxiv/paper-arxiv.zip` to arXiv.
+3. Read the PDF arXiv produces before you confirm the submission. quire checks
+   that the paper compiles, not that it looks right.
 
-## What goes in
+The unpacked bundle is in `target/arxiv/paper/`, if you want to look inside
+first.
 
-quire builds the document, then takes exactly the files TeX read, from TeX's
-own record of the build:
+## The check
 
-- **Your files** keep their paths relative to the main file (or to `root`, if
-  set).
-- **Files from path and git dependencies** are copied to the top of the bundle,
-  because arXiv can't fetch them. Their comments are kept, since they often hold
-  license text.
-- **Files from the TeX distribution** are left out, because arXiv has its own.
-  Any other file the build read is an error, because arXiv won't have it. That
-  covers an absolute `\input`, or a file somewhere else on your disk.
-- **The bibliography** goes in as `<main>.bbl`, already processed. arXiv uses a
-  `.bbl` it finds as it is, so a biblatex `.bbl` must be in the format arXiv's
-  TeX Live reads: format 3.3 for TeX Live 2025, 3.2 for 2023. quire refuses to
-  pack one in another format.
-- **`00README.json`** names the main file, the engine and the TeX Live year,
-  so arXiv compiles the bundle the way quire checked it.
+quire copies the bundle to an empty folder and compiles it there, with no access
+to the rest of your project, your shared style files or your personal TeX
+folder. A file that didn't make it into the bundle is an error now, not on
+arXiv.
 
-The main file is changed in two ways:
-
-- It starts with `\pdfoutput=1`, for pdflatex, which arXiv recommends.
-- The profile's settings are written at the top, so `class-options` and
-  `pretex` still apply.
-
-**Comments are removed** the way arXiv's own cleaner does it:
-
-- `% note` becomes `%`, which keeps the line-break behaviour.
-- Lines that are only a comment, and `comment` environments, are dropped.
-- `\verb`, `\url`, `\href` and verbatim environments are left alone.
-
-## Checks
-
-Before writing the zip, quire:
-
-- refuses lualatex, which arXiv doesn't offer (it offers pdflatex, xelatex and
-  latex)
-- refuses profiles with `shell-escape`, which arXiv doesn't allow
-- refuses a biblatex `.bbl` in a format arXiv's TeX Live can't read
-- rejects file names arXiv won't accept (only letters, digits and `_ + - . , = /`)
-- warns if the bundle is over arXiv's usual 50 MB limit
-- **compiles the bundle on its own**, in a scratch folder with no dependencies
-  and no personal TeX folder, using the shipped `.bbl` as arXiv does.
-
-## Checking against arXiv's TeX Live
-
-Your TeX may be newer or older than arXiv's, so a bundle that compiles on your
-computer can still fail on arXiv. When Docker or Podman is installed and
-running, `quire pack` compiles the bundle inside the official TeX Live image
-for the year arXiv will use, `texlive/texlive:TL2025-historic` by default,
-with no network access. The first run downloads the image, about 2.5 GB.
+When Docker or Podman is running, it does this inside the official TeX Live
+image for the year arXiv will use, with no network access. The first run
+downloads the image, about 2.5 GB. Without Docker or Podman it uses your own
+TeX and says so. That still finds most missing files, but not differences
+between your TeX and arXiv's. MiKTeX also still sees style files you added to
+it yourself.
 
 | `--verify` | Compiles the bundle |
 |---|---|
@@ -71,41 +37,101 @@ with no network access. The first run downloads the image, about 2.5 GB.
 | `local` | with your TeX |
 | `none` | not at all (same as `--no-verify`) |
 
-arXiv offers TeX Live 2025, its default, and 2023. Choose one with `texlive`
-in `[target.arxiv]`. quire checks against that year and writes it into
-`00README.json`.
+arXiv offers TeX Live 2025, its default, and 2023. Choose one with
+[`texlive`](#settings). quire checks against that year and writes it into the
+bundle's `00README.json`, which tells arXiv which one to use.
 
-The images hold each year's final TeX Live, while arXiv froze its tree partway
-through the year (2025-08-03 for TeX Live 2025). Packages updated in between
-can differ, so a passing check is strong evidence, not a guarantee.
+quire also refuses to pack a paper that:
 
-The zip has sorted entries and fixed timestamps, so the same sources always
-produce the same bytes.
+- uses lualatex, which arXiv doesn't offer (it offers pdflatex, xelatex and
+  latex)
+- needs `shell-escape`, which arXiv doesn't allow
+- has a biblatex `.bbl` in a format arXiv's TeX Live can't read
+- has file names arXiv won't accept (only letters, digits and `_ + - . , = /`)
+- reads files from outside the project, its dependencies and the TeX
+  distribution
+
+It warns when the bundle is over 50 MB.
+
+### What the check can't catch
+
+- **Package updates within the year.** The image holds the final state of TeX
+  Live 2025, while arXiv froze its copy on 2025-08-03. A package that changed in
+  between can behave differently there.
+- **arXiv's own processing.** quire runs latexmk. arXiv runs its own system,
+  which can add checks of its own.
+- **How the PDF looks.** A paper can compile and still have a figure in the wrong
+  place.
+
+If arXiv rejects a bundle that passed, please
+[open an issue](https://github.com/irfan-khan-96/quire/issues). That is a bug in
+quire.
+
+## When the check fails
+
+| Message | What to do |
+|---|---|
+| ``File `lab.sty' not found`` | The file is only on your computer. Put its folder in [`[dependencies]`](dependencies.md), or copy the file next to the paper. |
+| A figure or data file isn't found | TeX's record of the build doesn't show it. Add it to [`include`](#settings). |
+| An error inside a package, only in arXiv's TeX Live | The package is a different version there. Try the other year with `texlive`, or avoid the newer feature. |
+| `the bibliography is in biblatex .bbl format …` | Your biblatex doesn't match the year. Set `texlive` to the year it matches, or build with that year's TeX Live. |
+| `arXiv does not compile with lualatex` | Change `engine` to `pdflatex` or `xelatex`. |
+| `enables shell-escape` | For `minted`, use its `frozencache` option and ship the cache with `include`. |
+
+The full log of a failed check is in `target/arxiv/verify/`.
+
+## What goes in the bundle
+
+quire builds the paper, then takes exactly the files TeX read, from TeX's own
+record of the build:
+
+- **Your files** keep their paths, relative to the main file's folder (or to
+  `root`, if you set it).
+- **Shared style files** from `[dependencies]` are copied to the top of the
+  bundle, because arXiv can't fetch them.
+- **The bibliography** goes in as `<main>.bbl`, already processed. arXiv uses it
+  as it is.
+- **`00README.json`** names the main file, the engine and the TeX Live year.
+- **Files from your TeX distribution** stay out, because arXiv has its own.
+
+The main file gets two additions at the top: `\pdfoutput=1` for pdflatex, and
+the [profile](profiles.md)'s settings.
+
+The same sources always produce the same zip, byte for byte.
+
+### Comments
+
+arXiv publishes your source, so quire removes comments from your `.tex` files:
+
+- `% note` becomes `%`, which keeps the line-break behaviour.
+- Lines that are only a comment, and `comment` environments, are dropped.
+
+It leaves `%` alone where it isn't a comment: in `\verb`, `\lstinline`,
+`\mintinline`, `\url` and `\href`, in verbatim-like environments (`verbatim`,
+`Verbatim`, `lstlisting`, `minted`, `filecontents`, ...), and in listing
+environments you define with `\lstnewenvironment`, `\DefineVerbatimEnvironment`,
+`\newminted` or `\newtcblisting`. If your paper takes code verbatim some other
+way, set `strip-comments = false`.
+
+Comments in shared style files are kept, since they often hold license text.
 
 ## Settings
 
+All optional, in `quire.toml`:
+
 ```toml
 [target.arxiv]
-profile = "release"       # default
-flatten = true            # inline \input/\include into the main file (default: false)
+texlive = 2025            # arXiv's TeX Live year: 2025 (default) or 2023
+include = ["src/data"]    # extra files, e.g. data that a package reads
 strip-comments = true     # default
-include = ["src/data"]    # extra files the build record doesn't show, e.g. data read by a package
-texlive = 2025            # arXiv's TeX Live year to target: 2025 (default) or 2023
+flatten = false           # default; true puts \input and \include files into the main file
+profile = "release"       # default
 ```
 
-`strip-comments` removes `%` comments the way arXiv's own cleaner does. It
-leaves `%` alone in `\verb`, `\lstinline`, `\mintinline`, `\url` and `\href`,
-in verbatim-like environments (`verbatim`, `Verbatim`, `lstlisting`,
-`minted`, `filecontents`, ...), and in listing environments the document
-defines itself with `\lstnewenvironment`, `\DefineVerbatimEnvironment`,
-`\newminted` or `\newtcblisting`. If your document takes code verbatim some
-other way, set `strip-comments = false`.
+`include` paths are relative to the project folder. They must be inside the
+folder TeX runs in, because that folder becomes the top of the bundle.
 
-`include` paths are relative to the project root and must be inside the folder
-TeX runs in (the main file's folder, or `root` in `[document]`), because arXiv
-resolves paths from the top of the bundle.
-
-That folder becomes the top of the bundle. When `root` puts the main file in a
-subfolder of it, the bundle keeps that layout, and `00README.json` names the
-main file as the top-level file, so arXiv compiles it from the top folder just
-as quire did. See [`root`](reference/manifest.md#document).
+That is the main file's folder, unless you set
+[`root`](reference/manifest.md#document). With `root`, a main file in a
+subfolder stays there, and arXiv compiles it from the top folder just as quire
+did.

@@ -1,8 +1,30 @@
 # Continuous integration
 
-## The GitHub Action
+CI can build your paper on every push, and tell you the day a change would stop
+it compiling on arXiv.
 
-Build the PDF on every push and attach it to the workflow run:
+## Check for arXiv on every push
+
+```yaml
+# .github/workflows/arxiv.yml
+name: arXiv
+on: [push, pull_request]
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: irfan-khan-96/quire@v0.1.6
+        with:
+          command: pack
+          artifact-name: arxiv-bundle
+```
+
+GitHub's Ubuntu runners have Docker, so the bundle is compiled in arXiv's TeX
+Live. The zip to upload to arXiv appears under the run's **Artifacts** as
+`arxiv-bundle`.
+
+## Build the PDF
 
 ```yaml
 # .github/workflows/paper.yml
@@ -21,15 +43,6 @@ The PDF appears under the run's **Artifacts** as `quire-output`.
 The action installs TeX Live and quire, then runs `quire build --locked`. With
 `--locked`, the build fails if `quire.lock` is missing or out of date, so CI
 always uses the dependency revisions you committed.
-
-### Pack for arXiv as well
-
-```yaml
-      - uses: irfan-khan-96/quire@v0.1.6
-        with:
-          command: pack
-          artifact-name: arxiv-bundle
-```
 
 ### Inputs
 
@@ -77,6 +90,7 @@ Install TeX and quire, then build with `--locked`:
 curl -fsSL https://github.com/irfan-khan-96/quire/releases/latest/download/install.sh | sh
 export PATH="$HOME/.quire/bin:$PATH"
 quire build --locked --release
+quire pack --locked --verify arxiv   # needs Docker or Podman
 ```
 
 Useful flags for CI:

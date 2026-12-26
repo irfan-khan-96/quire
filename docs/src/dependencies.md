@@ -1,8 +1,11 @@
-# Dependencies
+# Shared style files
 
-A quire dependency is anything you'd otherwise copy between projects: your
-lab's macros, a university thesis class, a company letterhead, or a folder of
-shared `.bib` files.
+Your lab's macros, a university thesis class or a shared `.bib` file often live
+outside the paper: in a folder next to it, or in TeX's personal folder. arXiv
+has neither, so papers that use them fail there.
+
+List them in `[dependencies]`. quire finds them while you build, and
+`quire pack` copies the ones the paper uses into the bundle.
 
 ```toml
 [dependencies]
@@ -44,9 +47,6 @@ Any folder of `.sty`, `.cls`, `.bst` and `.bib` files. It needs no manifest: a
 `quire.toml` inside a dependency isn't used. If your lab's macros need another
 shared folder, list both in your paper's `quire.toml`, so the manifest shows
 everything the paper needs.
-
-`quire pack` copies the files a paper uses from its dependencies into the
-bundle, because arXiv can't fetch them.
 
 ## Locking and updating
 

@@ -63,7 +63,17 @@ cargo install quire-tex --locked
 You can also download an archive from the
 [Releases page](https://github.com/irfan-khan-96/quire/releases) yourself.
 
-## 3. Check the setup
+## 3. Docker or Podman, for the arXiv check
+
+`quire pack` compiles your bundle in arXiv's TeX Live release inside a
+container, so it needs [Docker](https://www.docker.com/) or
+[Podman](https://podman.io/) installed and running. The first check downloads a
+TeX Live image of about 2.5 GB.
+
+You can skip this. Everything else works without it, and `quire pack` then
+checks the bundle with your own TeX instead.
+
+## 4. Check the setup
 
 ```console
 $ quire doctor

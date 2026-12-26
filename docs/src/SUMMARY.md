@@ -2,21 +2,21 @@
 
 [Introduction](introduction.md)
 
-# User guide
+# Guide
 
 - [Installation](installation.md)
 - [Getting started](getting-started.md)
-- [Dependencies](dependencies.md)
-- [Profiles](profiles.md)
-- [Fast rebuilds](preamble-cache.md)
 - [Submitting to arXiv](arxiv.md)
-- [Continuous integration](ci.md)
+- [Shared style files](dependencies.md)
+- [Fast rebuilds](preamble-cache.md)
+- [Profiles](profiles.md)
 - [Editors](editors.md)
+- [Continuous integration](ci.md)
 
-# Migrating
+# Coming from another tool
 
-- [From latexmk](migrating-latexmk.md)
-- [From Overleaf](migrating-overleaf.md)
+- [latexmk](migrating-latexmk.md)
+- [Overleaf](migrating-overleaf.md)
 
 # Reference
 
