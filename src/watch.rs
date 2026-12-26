@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use notify_debouncer_mini::{new_debouncer, notify::RecursiveMode};
@@ -28,7 +28,9 @@ pub fn watch(root: &Path, req: &BuildRequest, policy: Policy) -> Result<()> {
     // the sources); changes to them must not start another build.
     let mut written: BTreeSet<String> = BTreeSet::new();
 
+    // Returns when the build started.
     let mut cycle = |watched: &mut BTreeSet<PathBuf>, written: &mut BTreeSet<String>| {
+        let started = SystemTime::now();
         let (dirs, outputs) = build_once(root, req, policy);
         written.extend(outputs.iter().map(|p| key(p)));
         for dir in dirs {
@@ -43,15 +45,18 @@ pub fn watch(root: &Path, req: &BuildRequest, policy: Policy) -> Result<()> {
             }
         }
         shell::status("Watching", "for changes (press Ctrl-C to stop)");
+        started
     };
 
-    cycle(&mut watched, &mut written);
+    let mut last_build = cycle(&mut watched, &mut written);
     for result in rx {
         match result {
             Ok(events) => {
-                if let Some(event) = events.iter().find(|e| is_relevant(&e.path, &written)) {
+                let changed =
+                    events.iter().find(|e| is_relevant(&e.path, &written) && modified_since(&e.path, last_build));
+                if let Some(event) = changed {
                     shell::status("Changed", event.path.display());
-                    cycle(&mut watched, &mut written);
+                    last_build = cycle(&mut watched, &mut written);
                 }
             }
             Err(e) => shell::warn(format!("watch error: {e}")),
@@ -86,6 +91,20 @@ fn build_once(root: &Path, req: &BuildRequest, policy: Policy) -> (Vec<PathBuf>,
     (dirs, outputs)
 }
 
+/// Whether `path` was modified (or removed) at or after `since`.
+///
+/// Some watchers also report files that were only opened or read: on Linux,
+/// every build reading `quire.toml` and the sources would start the next
+/// build. Reading a file leaves its modification time alone, so this tells
+/// real changes from reads.
+fn modified_since(path: &Path, since: SystemTime) -> bool {
+    match fs::metadata(path).and_then(|m| m.modified()) {
+        Ok(modified) => modified >= since,
+        // Gone, or unreadable: treat it as changed.
+        Err(_) => true,
+    }
+}
+
 /// A path in a form that compares equal however TeX and the watcher spell it.
 fn key(path: &Path) -> String {
     let text = tex_path(path).replace("/./", "/");
@@ -110,6 +129,23 @@ fn is_relevant(path: &Path, written: &BTreeSet<String>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_modifications_count_as_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("paper.tex");
+        fs::write(&file, "a").unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        let build = SystemTime::now();
+        // Reading the file, as a build does, is not a change.
+        fs::read_to_string(&file).unwrap();
+        assert!(!modified_since(&file, build));
+        std::thread::sleep(Duration::from_millis(20));
+        fs::write(&file, "b").unwrap();
+        assert!(modified_since(&file, build));
+        fs::remove_file(&file).unwrap();
+        assert!(modified_since(&file, build));
+    }
 
     #[test]
     fn ignores_what_the_build_wrote() {
