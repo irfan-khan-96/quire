@@ -77,9 +77,7 @@ pub fn pack(project: &Project, resolution: &Resolution, req: &PackRequest) -> Re
     if req.target != "arxiv" {
         bail!("unknown target `{}` (supported: arxiv)", req.target);
     }
-    let doc = project.manifest.document.as_ref().ok_or_else(|| {
-        anyhow!("`{}` has no [document] section, so there is nothing to pack", project.manifest.name())
-    })?;
+    let doc = &project.manifest.document;
     let cfg = project.manifest.target.get("arxiv").cloned().unwrap_or_default();
     let profile_name = req.profile.clone().or(cfg.profile.clone()).unwrap_or_else(|| "release".into());
     let profile = project.manifest.profile(&profile_name)?;

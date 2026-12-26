@@ -64,6 +64,14 @@ fn file_url(path: &Path) -> String {
     if p.starts_with('/') { format!("file://{p}") } else { format!("file:///{p}") }
 }
 
+/// A folder of shared styles, `macros/tex/macros.sty`, defining `\macroshello`.
+fn style_folder(tmp: &Path) {
+    let tex = tmp.join("macros/tex");
+    fs::create_dir_all(&tex).unwrap();
+    fs::write(tex.join("macros.sty"), "\\ProvidesPackage{macros}\n\\newcommand\\macroshello{Hello from macros!}\n")
+        .unwrap();
+}
+
 #[test]
 fn new_creates_a_valid_project() {
     let tmp = TempDir::new().unwrap();
@@ -130,7 +138,7 @@ fn init_names_awkward_folders_and_ignores_target() {
 #[test]
 fn add_path_from_a_subfolder_stays_relative() {
     let tmp = TempDir::new().unwrap();
-    ok(&quire(tmp.path(), tmp.path(), &["new", "macros", "--template", "package", "--vcs", "none"]));
+    style_folder(tmp.path());
     ok(&quire(tmp.path(), tmp.path(), &["new", "paper", "--vcs", "none"]));
     let doc = tmp.path().join("paper");
     ok(&quire(&doc.join("src"), tmp.path(), &["add", "macros", "--path", "../../macros"]));
@@ -152,6 +160,40 @@ fn locked_errors_put_help_on_its_own_line() {
 }
 
 #[test]
+fn settings_removed_in_0_2_are_explained() {
+    let tmp = TempDir::new().unwrap();
+    ok(&quire(tmp.path(), tmp.path(), &["new", "paper", "--vcs", "none"]));
+    let dir = tmp.path().join("paper");
+    let manifest = fs::read_to_string(dir.join("quire.toml")).unwrap();
+
+    // Entries that never had an effect are ignored with a warning, and the
+    // dependencies of a dependency are named, not followed.
+    style_folder(tmp.path());
+    fs::write(
+        tmp.path().join("macros/quire.toml"),
+        "[package]\nname = \"m\"\n[dependencies]\nbase = { path = \"../b\" }\n",
+    )
+    .unwrap();
+    let old = "[dependencies]\nsiunitx = \"*\"\nmacros = { path = \"../macros\" }";
+    fs::write(dir.join("quire.toml"), manifest.replacen("[dependencies]", old, 1)).unwrap();
+    let out = ok(&quire(&dir, tmp.path(), &["fetch"]));
+    assert!(out.contains("ignoring dependency `siunitx`"), "{out}");
+    assert!(out.contains("add them to your quire.toml: `base`"), "{out}");
+    assert!(out.contains("macros — path"), "{out}");
+
+    // `quire add` with neither --path nor --git says why it is not needed.
+    let add = quire(&dir, tmp.path(), &["add", "siunitx"]);
+    assert!(!add.status.success());
+    assert!(String::from_utf8_lossy(&add.stderr).contains("just use \\usepackage{siunitx}"));
+
+    // [package] changed what TeX finds, so it is an error.
+    fs::write(dir.join("quire.toml"), format!("{manifest}\n[package]\nname = \"x\"\nversion = \"1\"\n")).unwrap();
+    let out = quire(&dir, tmp.path(), &["build"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("[package] is not supported since quire 0.2"));
+}
+
+#[test]
 fn failed_add_leaves_manifest_unchanged() {
     let tmp = TempDir::new().unwrap();
     ok(&quire(tmp.path(), tmp.path(), &["new", "paper", "--vcs", "none"]));
@@ -170,7 +212,7 @@ fn git_dependencies_are_locked_and_updated() {
     }
     let tmp = TempDir::new().unwrap();
     let home = tmp.path().join("home");
-    ok(&quire(tmp.path(), &home, &["new", "macros", "--template", "package", "--vcs", "none"]));
+    style_folder(tmp.path());
     let pkg = tmp.path().join("macros");
     git(&pkg, &["init", "-q"]);
     git(&pkg, &["add", "-A"]);
@@ -206,7 +248,7 @@ fn builds_with_a_path_dependency() {
         return;
     }
     let tmp = TempDir::new().unwrap();
-    ok(&quire(tmp.path(), tmp.path(), &["new", "macros", "--template", "package", "--vcs", "none"]));
+    style_folder(tmp.path());
     ok(&quire(tmp.path(), tmp.path(), &["new", "paper", "--vcs", "none"]));
     let doc = tmp.path().join("paper");
     fs::write(
@@ -226,9 +268,9 @@ fn builds_with_a_path_dependency() {
     assert!(driver.contains("\\PassOptionsToClass{draft}{article}"));
 }
 
-/// A package repository with one commit, and a document depending on it.
+/// A repository of styles with one commit, and a document depending on it.
 fn project_with_git_dep(tmp: &Path, home: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
-    ok(&quire(tmp, home, &["new", "macros", "--template", "package", "--vcs", "none"]));
+    style_folder(tmp);
     let pkg = tmp.join("macros");
     git(&pkg, &["init", "-q"]);
     git(&pkg, &["add", "-A"]);
@@ -372,7 +414,7 @@ fn zip_entries(path: &Path) -> std::collections::BTreeMap<String, String> {
 
 /// A paper with a chapter, a bibliography, comments and a path dependency.
 fn arxiv_project(tmp: &Path) -> std::path::PathBuf {
-    ok(&quire(tmp, tmp, &["new", "macros", "--template", "package", "--vcs", "none"]));
+    style_folder(tmp);
     ok(&quire(tmp, tmp, &["new", "paper", "--vcs", "none"]));
     let doc = tmp.join("paper");
     fs::create_dir_all(doc.join("src/chapters")).unwrap();

@@ -73,14 +73,12 @@ fn build_once(root: &Path, req: &BuildRequest, policy: Policy) -> (Vec<PathBuf>,
     let result = (|| -> Result<()> {
         let project = Project::load(root)?;
         let resolution = resolve::resolve(&project, &Update::None, policy)?;
-        dirs.extend(resolution.deps.iter().filter(|d| d.source == Source::Path).filter_map(|d| d.root.clone()));
+        dirs.extend(resolution.deps.iter().filter(|d| d.source == Source::Path).map(|d| d.root.clone()));
         let built = compile::build(&project, &resolution, req);
         // A failed build still wrote files; its recorder lists them.
-        if let Some(doc) = &project.manifest.document {
-            let fls = project.target_dir().join(&req.profile).join(format!("{}.fls", doc.name));
-            if let Ok(text) = fs::read_to_string(fls) {
-                outputs.extend(parse_fls_outputs(&text));
-            }
+        let fls = project.target_dir().join(&req.profile).join(format!("{}.fls", project.manifest.document.name));
+        if let Ok(text) = fs::read_to_string(fls) {
+            outputs.extend(parse_fls_outputs(&text));
         }
         built.map(|_| ())
     })();

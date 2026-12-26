@@ -13,8 +13,7 @@ pub const MANIFEST_NAME: &str = "quire.toml";
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct Manifest {
-    pub document: Option<Document>,
-    pub package: Option<Package>,
+    pub document: Document,
     #[serde(default)]
     pub dependencies: BTreeMap<String, RawDependency>,
     #[serde(default)]
@@ -27,9 +26,13 @@ pub struct Manifest {
     /// Top-level keys quire does not understand; reported as warnings.
     #[serde(flatten)]
     pub unused: BTreeMap<String, toml::Value>,
+    /// Settings older versions accepted that never had an effect. They are
+    /// ignored; each entry is the warning to show.
+    #[serde(skip)]
+    pub ignored: Vec<String>,
 }
 
-/// A buildable document (like a Cargo binary target).
+/// The document to build.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Document {
@@ -42,33 +45,12 @@ pub struct Document {
     pub root: Option<PathBuf>,
     #[serde(default)]
     pub engine: Engine,
-    /// TeX Live release to target. Recorded now, enforced once quire manages
-    /// TeX Live packages itself.
-    #[allow(dead_code)]
-    pub texlive: Option<String>,
+    /// Accepted before 0.2 but never used; see `Manifest::ignored`.
+    texlive: Option<toml::Value>,
 }
 
 fn default_main() -> PathBuf {
     PathBuf::from("src/main.tex")
-}
-
-/// A reusable package (class, style files, macros) that other projects depend on
-/// (like a Cargo library).
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "kebab-case", deny_unknown_fields)]
-pub struct Package {
-    pub name: String,
-    #[allow(dead_code)] // used by `quire publish` (planned)
-    pub version: String,
-    #[allow(dead_code)]
-    pub description: Option<String>,
-    /// Directory exposed to TeX's search path, relative to the package root.
-    #[serde(default = "default_tex_dir")]
-    pub tex_dir: PathBuf,
-}
-
-fn default_tex_dir() -> PathBuf {
-    PathBuf::from(".")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, clap::ValueEnum)]
@@ -108,7 +90,9 @@ impl fmt::Display for Engine {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
 pub enum RawDependency {
-    Version(String),
+    /// `siunitx = "*"`: a package of the TeX distribution, which needs no
+    /// entry. Accepted before 0.2; `Manifest::parse` drops it with a warning.
+    Version(#[allow(dead_code)] String),
     Detailed(DetailedDependency),
 }
 
@@ -128,17 +112,8 @@ pub struct DetailedDependency {
 /// A validated dependency.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DepSpec {
-    /// Provided by the TeX distribution (TeX Live / MiKTeX).
-    TexLive {
-        version: String,
-    },
-    Path {
-        path: PathBuf,
-    },
-    Git {
-        url: String,
-        reference: GitRef,
-    },
+    Path { path: PathBuf },
+    Git { url: String, reference: GitRef },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -173,15 +148,23 @@ impl fmt::Display for GitRef {
 }
 
 impl RawDependency {
+    /// Whether this only names a package of the TeX distribution.
+    fn is_distribution_package(&self) -> bool {
+        match self {
+            RawDependency::Version(_) => true,
+            RawDependency::Detailed(d) => d.version.is_some() && d.path.is_none() && d.git.is_none(),
+        }
+    }
+
     pub fn to_spec(&self, name: &str) -> Result<DepSpec> {
         let d = match self {
-            RawDependency::Version(v) => return Ok(DepSpec::TexLive { version: v.clone() }),
+            RawDependency::Version(_) => bail!("dependency `{name}` needs a `path` or a `git` URL"),
             RawDependency::Detailed(d) => d,
         };
         if let Some(key) = d.extra.keys().next() {
             bail!(
                 "dependency `{name}` has unknown key `{key}` \
-                 (expected one of: version, path, git, tag, branch, rev)"
+                 (expected one of: path, git, tag, branch, rev)"
             );
         }
         let refs = [&d.tag, &d.branch, &d.rev].iter().filter(|r| r.is_some()).count();
@@ -225,10 +208,7 @@ impl RawDependency {
                 if refs > 0 {
                     bail!("dependency `{name}`: `tag`, `branch` and `rev` require `git`");
                 }
-                match &d.version {
-                    Some(v) => Ok(DepSpec::TexLive { version: v.clone() }),
-                    None => bail!("dependency `{name}` needs a version, a `path` or a `git` URL"),
-                }
+                bail!("dependency `{name}` needs a `path` or a `git` URL")
             }
         }
     }
@@ -305,28 +285,51 @@ impl Manifest {
     }
 
     pub fn parse(text: &str) -> Result<Manifest> {
-        let manifest: Manifest = toml::from_str(text)?;
+        let table: toml::Table = toml::from_str(text)?;
+        if table.contains_key("package") {
+            bail!(
+                "[package] is not supported since quire 0.2: any folder of .sty and .cls files works as a dependency\n\
+                 help: remove [package]; if this project's own document uses the files in its `tex` folder, add \
+                 `styles = {{ path = \"tex\" }}` to [dependencies]"
+            );
+        }
+        if !table.contains_key("document") {
+            bail!("quire.toml needs a [document] section");
+        }
+        let mut manifest: Manifest = toml::from_str(text)?;
+        manifest.drop_ignored();
         manifest.validate()?;
         Ok(manifest)
     }
 
+    /// Take out settings that never had an effect, noting each in `ignored`.
+    fn drop_ignored(&mut self) {
+        let listed: Vec<String> =
+            self.dependencies.iter().filter(|(_, d)| d.is_distribution_package()).map(|(n, _)| n.clone()).collect();
+        self.dependencies.retain(|_, d| !d.is_distribution_package());
+        for name in listed {
+            self.ignored.push(format!(
+                "ignoring dependency `{name}`: packages of your TeX distribution need no entry, so you can remove it"
+            ));
+        }
+        if self.document.texlive.is_some() {
+            self.ignored.push(
+                "ignoring `texlive` in [document], which never had an effect; to choose arXiv's TeX Live, \
+                 set `texlive` in [target.arxiv]"
+                    .into(),
+            );
+        }
+    }
+
     fn validate(&self) -> Result<()> {
-        if self.document.is_none() && self.package.is_none() {
-            bail!("a manifest needs a [document] section, a [package] section, or both");
-        }
-        if let Some(doc) = &self.document {
-            validate_name(&doc.name).context("invalid `document.name`")?;
-            if let Some(root) = &doc.root
-                && root.components().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
-            {
-                bail!(
-                    "`document.root` must be a folder inside the project, relative to quire.toml (got `{}`)",
-                    root.display()
-                );
-            }
-        }
-        if let Some(pkg) = &self.package {
-            validate_name(&pkg.name).context("invalid `package.name`")?;
+        validate_name(&self.document.name).context("invalid `document.name`")?;
+        if let Some(root) = &self.document.root
+            && root.components().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
+        {
+            bail!(
+                "`document.root` must be a folder inside the project, relative to quire.toml (got `{}`)",
+                root.display()
+            );
         }
         for (name, dep) in &self.dependencies {
             validate_name(name).with_context(|| format!("invalid dependency name `{name}`"))?;
@@ -351,11 +354,7 @@ impl Manifest {
 
     /// The project's display name.
     pub fn name(&self) -> &str {
-        match (&self.document, &self.package) {
-            (_, Some(pkg)) => &pkg.name,
-            (Some(doc), None) => &doc.name,
-            (None, None) => unreachable!("validated"),
-        }
+        &self.document.name
     }
 
     pub fn profile(&self, name: &str) -> Result<Profile> {
@@ -442,10 +441,8 @@ mod tests {
             [document]
             name = "thesis"
             engine = "lualatex"
-            texlive = "2025"
 
             [dependencies]
-            siunitx = "*"
             lab = { path = "../lab" }
             uni = { git = "https://example.com/uni.git", tag = "v1.2" }
 
@@ -454,7 +451,7 @@ mod tests {
             "#,
         )
         .unwrap();
-        let doc = m.document.as_ref().unwrap();
+        let doc = &m.document;
         assert_eq!(doc.engine, Engine::Lualatex);
         assert_eq!(doc.main, PathBuf::from("src/main.tex"));
         assert_eq!(
@@ -462,7 +459,31 @@ mod tests {
             DepSpec::Git { url: "https://example.com/uni.git".into(), reference: GitRef::Tag("v1.2".into()) }
         );
         assert_eq!(m.dependencies["lab"].to_spec("lab").unwrap(), DepSpec::Path { path: PathBuf::from("../lab") });
-        assert_eq!(m.dependencies["siunitx"].to_spec("siunitx").unwrap(), DepSpec::TexLive { version: "*".into() });
+        assert!(m.ignored.is_empty());
+    }
+
+    #[test]
+    fn settings_without_effect_are_ignored_with_a_warning() {
+        let m = Manifest::parse(
+            "[document]\nname = \"x\"\ntexlive = \"2025\"\n[dependencies]\nsiunitx = \"*\"\n\
+             tikz = { version = \"3\" }\nlab = { path = \"lab\" }\n",
+        )
+        .unwrap();
+        assert_eq!(m.dependencies.keys().collect::<Vec<_>>(), ["lab"]);
+        assert_eq!(m.ignored.len(), 3, "{:?}", m.ignored);
+        assert!(m.ignored[0].contains("`siunitx`") && m.ignored[1].contains("`tikz`"));
+        assert!(m.ignored[2].contains("[target.arxiv]"));
+    }
+
+    #[test]
+    fn package_sections_say_what_to_do_instead() {
+        for text in
+            ["[package]\nname = \"x\"\nversion = \"1\"\n", "[document]\nname = \"x\"\n[package]\nname = \"y\"\n"]
+        {
+            let err = Manifest::parse(text).unwrap_err().to_string();
+            assert!(err.contains("not supported since quire 0.2"), "{err}");
+            assert!(err.contains("styles = { path = \"tex\" }"), "{err}");
+        }
     }
 
     #[test]

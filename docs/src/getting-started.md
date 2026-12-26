@@ -25,8 +25,7 @@ paper/
 The main file is named after the project, like the PDF it builds
 (`target/dev/paper.pdf`), so editors that open the PDF themselves find it.
 
-Templates: `--template article` (the default), `report`, `beamer`, and
-`package`, which creates a reusable package (see [Dependencies](dependencies.md)).
+Templates: `--template article` (the default), `report` and `beamer`.
 Choose the engine with `--engine pdflatex|xelatex|lualatex`.
 
 ## An existing document
