@@ -26,7 +26,7 @@ night, and on pull requests that touch it.
 ## Releasing
 
 1. Bump `version` in `Cargo.toml` and the `quire@vX.Y.Z` examples in
-   `README.md` and `docs/src/ci.md`, and merge that through a pull request.
+   `docs/src/ci.md`, and merge that through a pull request.
 2. On the merged `main`, push a matching tag:
    `git tag -a v0.2.0 -m "quire v0.2.0" && git push origin v0.2.0`.
 
