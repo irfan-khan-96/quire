@@ -6,6 +6,7 @@
 |---|---|
 | `QUIRE_HOME` | Cache folder for git dependencies (default `~/.quire`). |
 | `QUIRE_PREAMBLE_CACHE` | Set to `0` to build without the [preamble cache](../preamble-cache.md). |
+| `QUIRE_ARXIV_IMAGE` | Container image to [check the arXiv bundle](../arxiv.md#checking-against-arxivs-tex-live) in, instead of `texlive/texlive:TL<year>-historic`. |
 | `TEXINPUTS`, `BIBINPUTS`, `BSTINPUTS` | If you set these, quire keeps your value and puts the dependency folders in front of it. |
 
 ## Set by quire for TeX

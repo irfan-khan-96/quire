@@ -23,7 +23,7 @@ use zip::{CompressionMethod, DateTime, ZipWriter};
 use crate::compile::{self, BuildRequest, comment_start};
 use crate::diagnostics::{self, Reporter};
 use crate::filelock;
-use crate::manifest::Engine;
+use crate::manifest::{ARXIV_TEXLIVE, Engine};
 use crate::project::{Project, normalize, tex_path};
 use crate::resolve::Resolution;
 use crate::shell;
@@ -52,10 +52,23 @@ const VERBATIM_ENVS: &[&str] = &[
 /// Commands that take their argument verbatim, like `\verb`.
 const VERBATIM_COMMANDS: &[&str] = &["verb", "Verb", "lstinline", "mintinline", "spverb"];
 
+/// Where `quire pack` checks that the bundle compiles on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Verify {
+    /// In arXiv's TeX Live when Docker or Podman is available, else locally.
+    Auto,
+    /// In a container with the TeX Live year arXiv will use.
+    Arxiv,
+    /// With the TeX installed on this computer.
+    Local,
+    /// Not at all.
+    None,
+}
+
 pub struct PackRequest {
     pub target: String,
     pub profile: Option<String>,
-    pub verify: bool,
+    pub verify: Verify,
     pub verbose: bool,
     pub reporter: Reporter,
 }
@@ -77,12 +90,13 @@ pub fn pack(project: &Project, resolution: &Resolution, req: &PackRequest) -> Re
             profile.name
         );
     }
-    if doc.engine != Engine::Pdflatex {
-        shell::warn(format!(
-            "arXiv compiles most submissions with pdflatex; support for {} there may be limited",
-            doc.engine
-        ));
+    if doc.engine == Engine::Lualatex {
+        bail!(
+            "arXiv does not compile with lualatex (it offers pdflatex, xelatex and latex)\n\
+             help: switch `engine` in [document] to pdflatex or xelatex"
+        );
     }
+    let texlive = cfg.texlive.unwrap_or(ARXIV_TEXLIVE[0]);
 
     // 1. Build, so the recorder knows every file TeX read.
     let built = compile::build(
@@ -226,22 +240,15 @@ pub fn pack(project: &Project, resolution: &Resolution, req: &PackRequest) -> Re
         entries.insert(dest.clone(), bytes);
     }
 
-    // arXiv looks for the main file at the top, and compiles with pdflatex,
-    // unless 00README.json says otherwise.
-    if main_name.contains('/') || doc.engine != Engine::Pdflatex {
-        entries.insert("00README.json".into(), arxiv_readme(&main_name, doc.engine).into_bytes());
-    }
+    // Name the main file, the compiler and the TeX Live year, so arXiv compiles
+    // the bundle the way it was verified.
+    entries.insert("00README.json".into(), arxiv_readme(&main_name, doc.engine, texlive).into_bytes());
 
     // 4. The bibliography, already processed. TeX writes and reads it in the
     //    folder it runs in, which is the top of the bundle.
     let bbl = out_dir.join(format!("{}.bbl", doc.name));
     if let Ok(contents) = fs::read(&bbl) {
-        if String::from_utf8_lossy(&contents).contains("biblatex") {
-            shell::warn(
-                "the bibliography was made with biblatex/Biber; arXiv only accepts the .bbl if your biblatex \
-                 version matches the one in arXiv's TeX Live, so check it compiles there",
-            );
-        }
+        check_bbl_format(&String::from_utf8_lossy(&contents), texlive)?;
         entries.insert(format!("{main_stem}.bbl"), contents);
     } else if main_source.contains("\\bibliography{") || main_source.contains("\\addbibresource") {
         shell::warn("the document has a bibliography but no .bbl was produced; arXiv will not be able to build it");
@@ -264,8 +271,18 @@ pub fn pack(project: &Project, resolution: &Resolution, req: &PackRequest) -> Re
         }
     }
 
-    if req.verify {
-        verify(project, &pack_dir, &staging, &main_name, doc.engine, req)?;
+    match resolve_verify(req.verify)? {
+        Some(runtime) => verify(project, &pack_dir, &staging, &main_name, doc.engine, Some((runtime, texlive)), req)?,
+        None if req.verify == Verify::None => {}
+        None => {
+            if req.verify == Verify::Auto {
+                shell::note(format!(
+                    "checking with your own TeX, not arXiv's TeX Live {texlive}; \
+                     install Docker or Podman to check against arXiv's"
+                ));
+            }
+            verify(project, &pack_dir, &staging, &main_name, doc.engine, None, req)?;
+        }
     }
 
     let zip_path = pack_dir.join(format!("{}-arxiv.zip", doc.name));
@@ -276,14 +293,111 @@ pub fn pack(project: &Project, resolution: &Resolution, req: &PackRequest) -> Re
     Ok(zip_path)
 }
 
-/// arXiv's `00README.json`, naming the top-level file and the compiler.
-fn arxiv_readme(main: &str, engine: Engine) -> String {
+/// arXiv's `00README.json`, naming the top-level file, the compiler and the
+/// TeX Live year.
+fn arxiv_readme(main: &str, engine: Engine, texlive: u16) -> String {
     let spec = serde_json::json!({
         "spec_version": 1,
+        "texlive_version": texlive,
         "process": { "compiler": engine.as_str() },
         "sources": [{ "filename": main, "usage": "toplevel" }],
     });
     format!("{}\n", serde_json::to_string_pretty(&spec).unwrap())
+}
+
+/// The biblatex `.bbl` format each TeX Live year on arXiv reads.
+fn bbl_format_for(texlive: u16) -> &'static str {
+    match texlive {
+        2023 => "3.2",
+        _ => "3.3",
+    }
+}
+
+/// A biblatex `.bbl` only works with the biblatex that reads its format, and
+/// arXiv uses the uploaded `.bbl` as it is. BibTeX `.bbl` files have no format.
+fn check_bbl_format(bbl: &str, texlive: u16) -> Result<()> {
+    let Some(rest) = bbl.lines().take(5).find_map(|l| l.split("bbl format version ").nth(1)) else {
+        return Ok(());
+    };
+    let found = rest.split_whitespace().next().unwrap_or_default();
+    let wanted = bbl_format_for(texlive);
+    if found != wanted {
+        bail!(
+            "the bibliography is in biblatex .bbl format {found}, but arXiv's TeX Live {texlive} reads format {wanted}, \
+             so arXiv would fail on it\n\
+             help: build with the biblatex of TeX Live {texlive}, or set `texlive` in [target.arxiv] to the year \
+             your biblatex matches (arXiv offers {})",
+            ARXIV_TEXLIVE.map(|y| y.to_string()).join(" and ")
+        );
+    }
+    Ok(())
+}
+
+/// Docker or Podman, whichever is installed and running.
+#[derive(Debug, Clone, Copy)]
+struct Runtime(&'static str);
+
+fn container_runtime() -> Option<Runtime> {
+    ["docker", "podman"].into_iter().map(Runtime).find(|rt| {
+        // `version` fails when the daemon (or Podman machine) isn't running.
+        Command::new(rt.0)
+            .args(["version", "--format", "{{.Server.Version}}"])
+            .output()
+            .is_ok_and(|o| o.status.success())
+    })
+}
+
+/// The container runtime to verify with, or `None` to verify locally (or not at all).
+fn resolve_verify(verify: Verify) -> Result<Option<Runtime>> {
+    Ok(match verify {
+        Verify::None | Verify::Local => None,
+        Verify::Auto => container_runtime(),
+        Verify::Arxiv => Some(container_runtime().ok_or_else(|| {
+            anyhow!(
+                "--verify arxiv needs Docker or Podman, and neither is running\n\
+                 help: install and start one, or use --verify local to check with your own TeX"
+            )
+        })?),
+    })
+}
+
+/// The TeX Live image for a year. The `historic` images are the final state of
+/// each year's TeX Live, close to (but not exactly) the tree arXiv froze.
+fn texlive_image(texlive: u16) -> String {
+    std::env::var("QUIRE_ARXIV_IMAGE").unwrap_or_else(|_| format!("texlive/texlive:TL{texlive}-historic"))
+}
+
+/// `docker run` arguments that compile `main_name` in `scratch` inside `image`,
+/// without network access, as the current user.
+fn container_args(scratch: &Path, image: &str, engine: Engine, main_name: &str) -> Vec<String> {
+    let mut args: Vec<String> = vec!["run".into(), "--rm".into(), "--network".into(), "none".into()];
+    args.push("--mount".into());
+    args.push(format!("type=bind,source={},target=/work", scratch.display()));
+    args.extend(["--workdir".into(), "/work".into()]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let Ok(meta) = fs::metadata(scratch) {
+            args.extend(["--user".into(), format!("{}:{}", meta.uid(), meta.gid())]);
+        }
+    }
+    for (var, value) in diagnostics::LOG_ENV {
+        args.extend(["--env".into(), format!("{var}={value}")]);
+    }
+    args.push(image.into());
+    args.extend(
+        [
+            "latexmk",
+            engine.latexmk_flag(),
+            "-interaction=nonstopmode",
+            "-halt-on-error",
+            "-file-line-error",
+            "-bibtex-",
+        ]
+        .map(String::from),
+    );
+    args.push(main_name.into());
+    args
 }
 
 /// Inputs listed in a recorder (`.fls`) file, made absolute, in first-seen order.
@@ -678,13 +792,16 @@ fn write_tree(dir: &Path, entries: &BTreeMap<String, Vec<u8>>) -> Result<()> {
 }
 
 /// Compile the bundle in a scratch copy with no access to the dependencies,
-/// the way arXiv will: no search path, no Biber/BibTeX.
+/// the way arXiv will: no search path, and the shipped `.bbl` instead of
+/// BibTeX or Biber. With a container runtime, it compiles inside the TeX Live
+/// image for the year arXiv will use.
 fn verify(
     project: &Project,
     pack_dir: &Path,
     staging: &Path,
     main_name: &str,
     engine: Engine,
+    container: Option<(Runtime, u16)>,
     req: &PackRequest,
 ) -> Result<()> {
     let scratch = pack_dir.join("verify");
@@ -697,17 +814,44 @@ fn verify(
         .collect::<std::io::Result<_>>()?;
     write_tree(&scratch, &entries)?;
 
-    shell::status("Verifying", "the bundle compiles on its own");
-    let mut cmd = Command::new("latexmk");
-    cmd.current_dir(&scratch)
-        .arg(engine.latexmk_flag())
-        .args(["-interaction=nonstopmode", "-halt-on-error", "-file-line-error", "-bibtex-"])
-        .arg(main_name)
-        .envs(diagnostics::LOG_ENV)
-        .env_remove("TEXINPUTS")
-        .env_remove("BIBINPUTS")
-        .env_remove("BSTINPUTS");
-    let output = cmd.output().context("failed to run latexmk")?;
+    let output = match container {
+        Some((runtime, texlive)) => {
+            let image = texlive_image(texlive);
+            let present =
+                Command::new(runtime.0).args(["image", "inspect", &image]).output().is_ok_and(|o| o.status.success());
+            if !present {
+                shell::status("Pulling", format!("{image} (about 2.5 GB, only the first time)"));
+                let pulled = Command::new(runtime.0).args(["pull", &image]).status();
+                if !pulled.is_ok_and(|s| s.success()) {
+                    bail!("could not download `{image}` with {}", runtime.0);
+                }
+            }
+            shell::status("Verifying", format!("the bundle compiles with arXiv's TeX Live {texlive} ({image})"));
+            Command::new(runtime.0)
+                .args(container_args(&normalize(&scratch)?, &image, engine, main_name))
+                .output()
+                .with_context(|| format!("failed to run {}", runtime.0))?
+        }
+        None => {
+            shell::status("Verifying", "the bundle compiles on its own");
+            // Hide the personal TeX folder (TeX Live; MiKTeX ignores this),
+            // which arXiv doesn't have either.
+            let no_home = pack_dir.join("verify-texmfhome");
+            fs::create_dir_all(&no_home)?;
+            Command::new("latexmk")
+                .current_dir(&scratch)
+                .env("TEXMFHOME", &no_home)
+                .arg(engine.latexmk_flag())
+                .args(["-interaction=nonstopmode", "-halt-on-error", "-file-line-error", "-bibtex-"])
+                .arg(main_name)
+                .envs(diagnostics::LOG_ENV)
+                .env_remove("TEXINPUTS")
+                .env_remove("BIBINPUTS")
+                .env_remove("BSTINPUTS")
+                .output()
+                .context("failed to run latexmk")?
+        }
+    };
     if !output.status.success() {
         let stem = Path::new(main_name).file_stem().unwrap().to_string_lossy().to_string();
         let log_path = scratch.join(format!("{stem}.log"));
@@ -717,9 +861,18 @@ fn verify(
             req.reporter.diagnostic("arxiv-bundle", "arxiv", &error);
         }
         shell::note(format!("bundle log: {}", project.display(&log_path)));
+        if fs::metadata(&log_path).is_err() {
+            // TeX never ran (e.g. the container did not start): show why.
+            let text = String::from_utf8_lossy(&output.stderr);
+            let lines: Vec<&str> = text.lines().collect();
+            for line in &lines[lines.len().saturating_sub(15)..] {
+                eprintln!("  {line}");
+            }
+        }
         bail!(
             "the arXiv bundle does not compile on its own\n\
-             help: a file is probably missing; add it with `include` in [target.arxiv], or use --no-verify to skip this check"
+             help: a file may be missing (add it with `include` in [target.arxiv]), or a package may differ in \
+             arXiv's TeX Live; use --verify none to skip this check"
         );
     }
     Ok(())
@@ -851,6 +1004,45 @@ Use \lstinline|a % b| or \lstinline{c % d} or \mintinline{c}{printf(\"%d\")}. % 
         .unwrap();
         assert_eq!(out, "A\nOne Two\n% \\input{ch/two}\n\\clearpage\nThree\n\\clearpage\n\\input{tikzlibrary}\n");
         assert_eq!(inlined.into_iter().collect::<Vec<_>>(), vec!["ch/one.tex", "ch/three.tex", "ch/two.tex"]);
+    }
+
+    #[test]
+    fn readme_pins_the_texlive_year() {
+        let readme: serde_json::Value =
+            serde_json::from_str(&arxiv_readme("paper.tex", Engine::Xelatex, 2023)).unwrap();
+        assert_eq!(readme["texlive_version"], 2023);
+        assert_eq!(readme["process"]["compiler"], "xelatex");
+        assert_eq!(readme["sources"][0]["filename"], "paper.tex");
+    }
+
+    #[test]
+    fn biblatex_bbl_must_match_the_year() {
+        let bbl = |v: &str| {
+            format!("% $ biblatex auxiliary file $\n% $ biblatex bbl format version {v} $\n% Do not modify\n")
+        };
+        assert!(check_bbl_format(&bbl("3.3"), 2025).is_ok());
+        assert!(check_bbl_format(&bbl("3.2"), 2023).is_ok());
+        let err = check_bbl_format(&bbl("3.3"), 2023).unwrap_err().to_string();
+        assert!(err.contains("format 3.3") && err.contains("TeX Live 2023 reads format 3.2"), "{err}");
+        assert!(check_bbl_format(&bbl("3.4"), 2025).is_err());
+        // BibTeX output has no format line.
+        assert!(check_bbl_format("\\begin{thebibliography}{1}\n\\bibitem{a} A.\n", 2025).is_ok());
+    }
+
+    #[test]
+    fn container_runs_latexmk_offline_in_the_bundle() {
+        let args =
+            container_args(Path::new("/tmp/verify"), "texlive/texlive:TL2025-historic", Engine::Pdflatex, "paper.tex");
+        let text = args.join(" ");
+        assert!(
+            text.starts_with(
+                "run --rm --network none --mount type=bind,source=/tmp/verify,target=/work --workdir /work"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("texlive/texlive:TL2025-historic latexmk -pdf "), "{text}");
+        assert!(text.contains("-bibtex-") && text.ends_with(" paper.tex"), "{text}");
+        assert!(text.contains("--env max_print_line=10000"), "{text}");
     }
 
     #[test]

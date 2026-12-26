@@ -92,3 +92,4 @@ Settings for `quire pack`. See [Submitting to arXiv](../arxiv.md).
 | `flatten` | `false` | Inline `\input` and `\include` files into the main file. |
 | `strip-comments` | `true` | Remove comments from your `.tex` files. |
 | `include` | `[]` | Extra files or folders to ship, relative to the project root. |
+| `texlive` | `2025` | arXiv's TeX Live year to target, `2025` or `2023`. The bundle is checked against it and `00README.json` names it. |

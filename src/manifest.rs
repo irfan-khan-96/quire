@@ -272,9 +272,15 @@ pub struct TargetConfig {
     /// Extra files to ship, relative to the project root (e.g. data read by a package).
     #[serde(default)]
     pub include: Vec<String>,
+    /// The TeX Live year arXiv should compile with, and the one the bundle is
+    /// verified against (default: arXiv's default).
+    pub texlive: Option<u16>,
 }
 
 pub const SUPPORTED_TARGETS: [&str; 1] = ["arxiv"];
+
+/// The TeX Live years arXiv offers for new submissions, its default first.
+pub const ARXIV_TEXLIVE: [u16; 2] = [2025, 2023];
 
 /// A fully resolved build profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -326,9 +332,15 @@ impl Manifest {
             validate_name(name).with_context(|| format!("invalid dependency name `{name}`"))?;
             dep.to_spec(name)?;
         }
-        for name in self.target.keys() {
+        for (name, target) in &self.target {
             if !SUPPORTED_TARGETS.contains(&name.as_str()) {
                 bail!("unknown target `[target.{name}]` (supported: {})", SUPPORTED_TARGETS.join(", "));
+            }
+            if let Some(year) = target.texlive
+                && !ARXIV_TEXLIVE.contains(&year)
+            {
+                let offered: Vec<String> = ARXIV_TEXLIVE.iter().map(u16::to_string).collect();
+                bail!("`texlive = {year}` in [target.{name}]: arXiv offers TeX Live {}", offered.join(" and "));
             }
         }
         for name in self.profile.keys() {
@@ -466,6 +478,11 @@ mod tests {
         assert!(err("[build]\nshell-escape = true").contains("[document]"));
         assert!(err("[document]\nname = \"x\"\nroot = \"../up\"").contains("document.root"));
         assert!(Manifest::parse("[document]\nname = \"x\"\nroot = \".\"").is_ok());
+        assert!(
+            err("[document]\nname = \"x\"\n[target.arxiv]\ntexlive = 2024")
+                .contains("arXiv offers TeX Live 2025 and 2023")
+        );
+        assert!(Manifest::parse("[document]\nname = \"x\"\n[target.arxiv]\ntexlive = 2023").is_ok());
     }
 
     #[test]
